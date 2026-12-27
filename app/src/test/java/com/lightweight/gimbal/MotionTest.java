@@ -18,7 +18,7 @@ public class MotionTest {
     @Test
     public void speedCorrectsTowardsTheTargetWithinLimits() {
         assertEquals(0.5f, Motion.speed(10, 10, 0.5, 30), 1e-6);
-        assertEquals(3.5f, Motion.speed(12, 10, 0.5, 30), 1e-6);
+        assertEquals(2.5f, Motion.speed(12, 10, 0.5, 30), 1e-6);
         assertEquals(-20f, Motion.speed(0, 90, 0, 20), 1e-6);
     }
 }

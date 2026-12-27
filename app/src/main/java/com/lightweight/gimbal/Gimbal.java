@@ -91,10 +91,13 @@ final class Gimbal implements GimbalLink.Listener {
         }
     }
 
-    /** Where the gimbal points, as {pan, tilt} in degrees, or null if it has not said lately. */
+    /**
+     * Where the gimbal points, as {pan, tilt, time of that report in ms}, or null if it has not
+     * said lately. The Osmo Mobile SE reports only once a second.
+     */
     double[] angles() {
-        if (!ready || attitudeAt == 0 || SystemClock.elapsedRealtime() - attitudeAt > 1000) return null;
-        return new double[] { pan.degrees, tilt.degrees };
+        if (!ready || attitudeAt == 0 || SystemClock.elapsedRealtime() - attitudeAt > 3000) return null;
+        return new double[] { pan.degrees, tilt.degrees, attitudeAt };
     }
 
     void recenter() {

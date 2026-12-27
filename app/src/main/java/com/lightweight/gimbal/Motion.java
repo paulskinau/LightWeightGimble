@@ -2,6 +2,7 @@ package com.lightweight.gimbal;
 
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.Log;
 
 /**
  * Motion timelapse: goes to the start point, then creeps to the end point while recording. It
@@ -10,7 +11,7 @@ import android.os.SystemClock;
  */
 final class Motion {
     interface Host {
-        /** Pan and tilt in degrees, or null if the gimbal has not reported them lately. */
+        /** {pan, tilt, time of the report}, or null if the gimbal has not reported lately. */
         double[] angles();
         void move(float pan, float tilt);
         boolean record();
@@ -20,8 +21,8 @@ final class Motion {
     }
 
     private static final int TICK_MS = 100;
-    private static final float SEEK_SPEED = 20, RUN_SPEED = 30;
-    private static final double GAIN = 1.5, ARRIVED = 0.6, LOST = 15;
+    private static final float SEEK_SPEED = 12, RUN_SPEED = 30;
+    private static final double GAIN = 1, ARRIVED = 1, LOST = 15;
 
     private enum State { IDLE, SEEK, SETTLE, RUN }
 
@@ -30,6 +31,11 @@ final class Motion {
     private State state = State.IDLE;
     private long since, length;
     private double[] from, to;
+    // Reports are a second apart, so between them the position is worked out from the speed sent.
+    private final double[] estimate = new double[2];
+    private final float[] sent = new float[2];
+    private double report;
+    private long ticked;
 
     Motion(Handler main, Host host) {
         this.main = main;
@@ -42,6 +48,10 @@ final class Motion {
         this.from = from.clone();
         this.to = to.clone();
         length = seconds * 1000L;
+        report = -1;
+        sent[0] = sent[1] = 0;
+        ticked = SystemClock.elapsedRealtime();
+        Log.i("Gimbal", "Motion from " + from[0] + "," + from[1] + " to " + to[0] + "," + to[1] + " in " + seconds + "s");
         enter(State.SEEK);
         main.post(tick);
     }
@@ -56,15 +66,23 @@ final class Motion {
     }
 
     private void enter(State next) {
+        Log.i("Gimbal", "Motion " + next);
         state = next;
         since = SystemClock.elapsedRealtime();
     }
 
     private void end(String message) {
+        Log.i("Gimbal", "Motion ended: " + message);
         state = State.IDLE;
         main.removeCallbacks(tick);
         host.move(0, 0);
         host.done(message);
+    }
+
+    private void send(float pan, float tilt) {
+        sent[0] = pan;
+        sent[1] = tilt;
+        host.move(pan, tilt);
     }
 
     private final Runnable tick = new Runnable() {
@@ -76,16 +94,23 @@ final class Motion {
                 end("Lost the gimbal");
                 return;
             }
-            long passed = SystemClock.elapsedRealtime() - since;
+            long now = SystemClock.elapsedRealtime();
+            boolean fresh = at[2] != report;
+            for (int i = 0; i < 2; i++) {
+                estimate[i] = fresh ? at[i] : estimate[i] + sent[i] * (now - ticked) / 1000.0;
+            }
+            report = at[2];
+            ticked = now;
+            long passed = now - since;
             if (state == State.SEEK) {
-                if (Math.abs(from[0] - at[0]) < ARRIVED && Math.abs(from[1] - at[1]) < ARRIVED) {
-                    host.move(0, 0);
+                if (fresh && Math.abs(from[0] - at[0]) < ARRIVED && Math.abs(from[1] - at[1]) < ARRIVED) {
+                    send(0, 0);
                     enter(State.SETTLE);
                 } else if (passed > 30_000) {
                     end("Could not reach the start point. Is the gimbal awake?");
                     return;
                 } else {
-                    host.move(speed(from[0], at[0], 0, SEEK_SPEED), speed(from[1], at[1], 0, SEEK_SPEED));
+                    send(speed(from[0], estimate[0], 0, SEEK_SPEED), speed(from[1], estimate[1], 0, SEEK_SPEED));
                 }
             } else if (state == State.SETTLE) {
                 // Let it come to rest before the first frame, then give the camera a moment to start.
@@ -103,14 +128,14 @@ final class Motion {
                 float[] move = new float[2];
                 for (int i = 0; i < 2; i++) {
                     double target = from[i] + (to[i] - from[i]) * part;
-                    if (Math.abs(target - at[i]) > LOST) {
+                    if (fresh && Math.abs(target - at[i]) > LOST) {
                         end("The gimbal stopped following");
                         return;
                     }
                     double rate = part < 1 ? (to[i] - from[i]) * 1000 / length : 0;
-                    move[i] = speed(target, at[i], rate, RUN_SPEED);
+                    move[i] = speed(target, estimate[i], rate, RUN_SPEED);
                 }
-                host.move(move[0], move[1]);
+                send(move[0], move[1]);
                 if (passed > length + 1000) {
                     end("Motion timelapse saved");
                     return;
