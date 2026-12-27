@@ -1,0 +1,422 @@
+package com.lightweight.gimbal;
+
+import android.annotation.SuppressLint;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.graphics.ImageFormat;
+import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
+import android.hardware.camera2.*;
+import android.hardware.camera2.params.Face;
+import android.hardware.camera2.params.MeteringRectangle;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.CamcorderProfile;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.MediaRecorder;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.util.Range;
+import android.util.Size;
+import android.view.Surface;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Camera2 preview, photos and video. Call everything from the main thread. */
+@SuppressLint("MissingPermission")
+final class Camera {
+    interface Listener {
+        /** Centre of the largest face in sensor coordinates 0..1, or negative if there is none. */
+        void face(float x, float y);
+        void message(String text);
+    }
+
+    static final class Quality {
+        final int width, height, fps, bitrate;
+        final String label;
+        Quality(int w, int h, int fps, int mbps, String label) {
+            width = w;
+            height = h;
+            this.fps = fps;
+            bitrate = mbps * 1_000_000;
+            this.label = label;
+        }
+    }
+
+    // Ordered by preference; the first one a camera supports is its default.
+    private static final Quality[] ALL = {
+        new Quality(1920, 1080, 30, 16, "1080p30"),
+        new Quality(1920, 1080, 60, 24, "1080p60"),
+        new Quality(3840, 2160, 30, 48, "4K30"),
+        new Quality(1280, 720, 30, 8, "720p30"),
+    };
+
+    private final Context context;
+    private final Handler main;
+    private final Handler io;
+    private final Listener listener;
+    private final CameraManager manager;
+
+    private CameraDevice device;
+    private CameraCaptureSession session;
+    private CaptureRequest.Builder request;
+    private CameraCharacteristics chars;
+    private ImageReader reader;
+    private Surface preview;
+    private MediaRecorder recorder;
+    private ParcelFileDescriptor file;
+    private Uri video;
+    private int generation, cameraNumber;
+
+    boolean front, torch;
+    boolean recording;
+    float zoom = 1;
+    Quality quality = ALL[0];
+    /** Clockwise rotation of the phone from portrait, used to tag photos and video. */
+    int rotation;
+
+    Camera(Context c, Handler main, Listener l) {
+        context = c;
+        this.main = main;
+        listener = l;
+        manager = c.getSystemService(CameraManager.class);
+        HandlerThread t = new HandlerThread("save");
+        t.start();
+        io = new Handler(t.getLooper());
+    }
+
+    private String cameraId() throws CameraAccessException {
+        int want = front ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK;
+        for (String id : manager.getCameraIdList()) {
+            Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+            if (facing != null && facing == want) return id;
+        }
+        return manager.getCameraIdList()[0];
+    }
+
+    void open(SurfaceTexture texture) {
+        close();
+        int mine = ++generation;
+        try {
+            String id = cameraId();
+            cameraNumber = Integer.parseInt(id);
+            chars = manager.getCameraCharacteristics(id);
+            List<Quality> usable = supported();
+            if (!usable.contains(quality)) quality = usable.get(0);
+            texture.setDefaultBufferSize(1920, 1080);
+            preview = new Surface(texture);
+            reader = ImageReader.newInstance(photoSize().getWidth(), photoSize().getHeight(), ImageFormat.JPEG, 2);
+            reader.setOnImageAvailableListener(this::savePhoto, io);
+            manager.openCamera(id, new CameraDevice.StateCallback() {
+                @Override public void onOpened(CameraDevice d) {
+                    if (mine != generation) {
+                        d.close();
+                        return;
+                    }
+                    device = d;
+                    startPreview();
+                }
+                @Override public void onDisconnected(CameraDevice d) { d.close(); }
+                @Override public void onError(CameraDevice d, int error) {
+                    d.close();
+                    listener.message("Camera error " + error);
+                }
+            }, main);
+        } catch (CameraAccessException | RuntimeException e) {
+            fail("Camera unavailable", e);
+        }
+    }
+
+    void close() {
+        generation++;
+        if (recording) stopRecording();
+        if (device != null) device.close();
+        if (reader != null) reader.close();
+        if (preview != null) preview.release();
+        device = null;
+        session = null;
+        reader = null;
+        preview = null;
+    }
+
+    private StreamConfigurationMap streams() {
+        return chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+    }
+
+    private Size photoSize() {
+        Size best = new Size(640, 480);
+        for (Size s : streams().getOutputSizes(ImageFormat.JPEG)) {
+            if ((long) s.getWidth() * s.getHeight() > (long) best.getWidth() * best.getHeight()) best = s;
+        }
+        return best;
+    }
+
+    /** What the current camera says it can record. */
+    List<Quality> supported() {
+        List<Quality> out = new ArrayList<>();
+        if (chars != null) {
+            Size[] sizes = streams().getOutputSizes(MediaRecorder.class);
+            Range<Integer>[] rates = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            for (Quality q : ALL) {
+                int profile = q.height == 2160 ? CamcorderProfile.QUALITY_2160P
+                        : q.height == 1080 ? CamcorderProfile.QUALITY_1080P : CamcorderProfile.QUALITY_720P;
+                boolean size = false, rate = false;
+                for (Size s : sizes) size |= s.getWidth() == q.width && s.getHeight() == q.height;
+                for (Range<Integer> r : rates) rate |= r.getUpper() >= q.fps;
+                if (size && rate && CamcorderProfile.hasProfile(cameraNumber, profile)) out.add(q);
+            }
+        }
+        if (out.isEmpty()) out.add(ALL[ALL.length - 1]);
+        return out;
+    }
+
+    float maxZoom() {
+        if (chars == null) return 1;
+        Range<Float> r = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        return r == null ? 1 : Math.min(r.getUpper(), 8);
+    }
+
+    // ---- sessions ----
+
+    private void startPreview() {
+        startSession(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), null);
+    }
+
+    private void startSession(int template, Surface second, Runnable started) {
+        if (device == null) return;
+        int mine = generation;
+        try {
+            request = device.createCaptureRequest(template);
+            request.addTarget(preview);
+            if (recording) request.addTarget(second);
+            List<OutputConfiguration> outputs = new ArrayList<>();
+            outputs.add(new OutputConfiguration(preview));
+            outputs.add(new OutputConfiguration(second));
+            device.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs,
+                    main::post, new CameraCaptureSession.StateCallback() {
+                @Override public void onConfigured(CameraCaptureSession s) {
+                    if (mine != generation) return;
+                    session = s;
+                    apply();
+                    if (started != null) started.run();
+                }
+                @Override public void onConfigureFailed(CameraCaptureSession s) {
+                    listener.message("Camera cannot use this setting");
+                    if (recording) stopRecording();
+                }
+            }));
+        } catch (CameraAccessException | RuntimeException e) {
+            fail("Camera session failed", e);
+        }
+    }
+
+    /** Pushes zoom, torch and frame rate to the running preview. */
+    void apply() {
+        if (session == null) return;
+        request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        request.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
+        request.set(CaptureRequest.FLASH_MODE,
+                torch ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
+        if (recording) {
+            request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(quality.fps, quality.fps));
+        }
+        int[] modes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES);
+        for (int m : modes) {
+            if (m == CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) {
+                request.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, m);
+            }
+        }
+        try {
+            session.setRepeatingRequest(request.build(), onFrame, main);
+        } catch (CameraAccessException | RuntimeException e) {
+            fail("Preview failed", e);
+        }
+    }
+
+    private final CameraCaptureSession.CaptureCallback onFrame = new CameraCaptureSession.CaptureCallback() {
+        @Override
+        public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult result) {
+            Face best = null;
+            Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
+            if (faces != null) {
+                for (Face f : faces) {
+                    if (best == null || f.getBounds().width() > best.getBounds().width()) best = f;
+                }
+            }
+            if (best == null) {
+                listener.face(-1, -1);
+                return;
+            }
+            Rect area = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            listener.face((float) best.getBounds().centerX() / area.width(),
+                    (float) best.getBounds().centerY() / area.height());
+        }
+    };
+
+    /** Focus and expose on a point given in sensor coordinates 0..1. */
+    void focus(float x, float y) {
+        if (session == null) return;
+        Rect area = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        int size = area.width() / 10;
+        int left = Math.max(0, Math.min(area.width() - size, (int) (x * area.width()) - size / 2));
+        int top = Math.max(0, Math.min(area.height() - size, (int) (y * area.height()) - size / 2));
+        MeteringRectangle[] m = { new MeteringRectangle(left, top, size, size, MeteringRectangle.METERING_WEIGHT_MAX - 1) };
+        if (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) > 0) request.set(CaptureRequest.CONTROL_AF_REGIONS, m);
+        if (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0) request.set(CaptureRequest.CONTROL_AE_REGIONS, m);
+        apply();
+    }
+
+    private int orientation() {
+        int sensor = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        return (sensor + (front ? 360 - rotation : rotation)) % 360;
+    }
+
+    // ---- photos ----
+
+    void photo() {
+        if (session == null || recording) return;
+        try {
+            CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+            b.addTarget(reader.getSurface());
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
+            b.set(CaptureRequest.JPEG_ORIENTATION, orientation());
+            session.capture(b.build(), null, main);
+        } catch (CameraAccessException | RuntimeException e) {
+            fail("Photo failed", e);
+        }
+    }
+
+    private Uri create(Uri collection, String mime, String folder) {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, "GIMBAL_" + System.currentTimeMillis());
+        v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        return context.getContentResolver().insert(collection, v);
+    }
+
+    private void publish(Uri uri) {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        context.getContentResolver().update(uri, v, null, null);
+    }
+
+    private void savePhoto(ImageReader r) {
+        ContentResolver resolver = context.getContentResolver();
+        try (Image image = r.acquireNextImage()) {
+            ByteBuffer data = image.getPlanes()[0].getBuffer();
+            byte[] jpeg = new byte[data.remaining()];
+            data.get(jpeg);
+            Uri uri = create(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/jpeg", "DCIM/Gimbal");
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                out.write(jpeg);
+            }
+            publish(uri);
+            main.post(() -> listener.message("Photo saved"));
+        } catch (IOException | RuntimeException e) {
+            main.post(() -> fail("Photo not saved", e));
+        }
+    }
+
+    // ---- video ----
+
+    /** @param captureFps 0 for normal video, otherwise frames kept per second of real time (timelapse). */
+    boolean startRecording(double captureFps) {
+        if (session == null || recording) return false;
+        try {
+            video = create(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/mp4", "DCIM/Gimbal");
+            file = context.getContentResolver().openFileDescriptor(video, "w");
+            recorder = new MediaRecorder(context);
+            boolean lapse = captureFps > 0;
+            if (!lapse) recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER);
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setOutputFile(file.getFileDescriptor());
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+            recorder.setVideoSize(quality.width, quality.height);
+            recorder.setVideoFrameRate(lapse ? 30 : quality.fps);
+            recorder.setVideoEncodingBitRate(quality.bitrate);
+            if (lapse) {
+                recorder.setCaptureRate(captureFps);
+            } else {
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                recorder.setAudioSamplingRate(48_000);
+                recorder.setAudioEncodingBitRate(192_000);
+                recorder.setAudioChannels(2);
+            }
+            recorder.setOrientationHint(orientation());
+            recorder.prepare();
+            session.close();
+            session = null;
+            recording = true;
+            startSession(CameraDevice.TEMPLATE_RECORD, recorder.getSurface(), () -> {
+                try {
+                    recorder.start();
+                } catch (RuntimeException e) {
+                    fail("Recording did not start", e);
+                    stopRecording();
+                }
+            });
+            return true;
+        } catch (IOException | RuntimeException e) {
+            fail("Cannot record", e);
+            discard();
+            return false;
+        }
+    }
+
+    void stopRecording() {
+        if (!recording) return;
+        recording = false;
+        boolean saved = true;
+        try {
+            recorder.stop();
+        } catch (RuntimeException e) {   // nothing was recorded
+            saved = false;
+        }
+        if (saved) {
+            release();
+            publish(video);
+            video = null;
+            listener.message("Video saved");
+        } else {
+            discard();
+        }
+        if (session != null) session.close();
+        session = null;
+        startPreview();
+    }
+
+    private void release() {
+        if (recorder != null) recorder.release();
+        recorder = null;
+        try {
+            if (file != null) file.close();
+        } catch (IOException e) {
+            Log.w("Gimbal", "close", e);
+        }
+        file = null;
+    }
+
+    private void discard() {
+        release();
+        if (video != null) context.getContentResolver().delete(video, null, null);
+        video = null;
+    }
+
+    private void fail(String what, Exception e) {
+        Log.e("Gimbal", what, e);
+        listener.message(what);
+    }
+}

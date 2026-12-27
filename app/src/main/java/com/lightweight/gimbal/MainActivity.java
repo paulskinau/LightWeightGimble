@@ -1,0 +1,470 @@
+package com.lightweight.gimbal;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.OrientationEventListener;
+import android.view.ScaleGestureDetector;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The camera screen. It stays in portrait and turns its labels as the phone turns,
+ * so rotating the gimbal never restarts the camera or drops the connection.
+ */
+@SuppressLint({"SetTextI18n", "ClickableViewAccessibility"})
+public final class MainActivity extends Activity implements Camera.Listener, TextureView.SurfaceTextureListener {
+    private static final String[] PERMISSIONS = {
+        Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT };
+    private static final int PHOTO = 0, VIDEO = 1, TIMELAPSE = 2;
+    private static final String[] MODES = { "PHOTO", "VIDEO", "TIMELAPSE" };
+    private static final int[] SPEEDS = { 15, 30, 60 };
+    private static final String[] SPEED_NAMES = { "Slow", "Medium", "Fast" };
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final List<View> turning = new ArrayList<>();
+    private Camera camera;
+    private Gimbal gimbal;
+    private SharedPreferences prefs;
+    private TextureView preview;
+    private Overlay overlay;
+    private OrientationEventListener orientation;
+    private TextView status, clock, qualityButton, zoomButton, trackButton, speedButton,
+            modeButton, shutter;
+    private int mode = VIDEO, speed, turns;
+    private boolean tracking, joystickHeld, invertPan, invertTilt;
+    private long started, lastFace;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = getPreferences(MODE_PRIVATE);
+        speed = prefs.getInt("speed", 1);
+        invertPan = prefs.getBoolean("invertPan", false);
+        invertTilt = prefs.getBoolean("invertTilt", false);
+        camera = new Camera(this, main, this);
+        gimbal = new Gimbal(this, main, this::showStatus);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        build();
+        WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars != null) {
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
+        }
+        orientation = new OrientationEventListener(this) {
+            @Override
+            public void onOrientationChanged(int degrees) {
+                if (degrees == ORIENTATION_UNKNOWN) return;
+                int r = ((degrees + 45) / 90 * 90) % 360;
+                // Require a clear tilt before switching, so it does not flicker at 45 degrees.
+                int off = Math.abs((degrees - r + 540) % 360 - 180);
+                if (r != camera.rotation && off < 30) rotate(r);
+            }
+        };
+        if (!missing().isEmpty()) requestPermissions(missing().toArray(new String[0]), 1);
+    }
+
+    /** Debug builds only: adb shell am start -n .../.MainActivity --es raw "02 04 00 04 14 ..." */
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        String raw = i.getStringExtra("raw");
+        boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (debug && raw != null) gimbal.raw(raw);
+    }
+
+    private List<String> missing() {
+        List<String> out = new ArrayList<>();
+        for (String p : PERMISSIONS) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) out.add(p);
+        }
+        return out;
+    }
+
+    private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+
+    // ---- layout ----
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void build() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        // The preview keeps the camera's 16:9 shape.
+        FrameLayout frame = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                int width = MeasureSpec.getSize(w), height = MeasureSpec.getSize(h);
+                if (width * 16 > height * 9) width = height * 9 / 16;
+                else height = width * 16 / 9;
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            }
+        };
+        preview = new TextureView(this);
+        preview.setSurfaceTextureListener(this);
+        overlay = new Overlay(this);
+        overlay.grid = prefs.getBoolean("grid", false);
+        frame.addView(preview);
+        frame.addView(overlay);
+        ScaleGestureDetector pinch = new ScaleGestureDetector(this,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                setZoom(camera.zoom * d.getScaleFactor());
+                return true;
+            }
+        });
+        overlay.setOnTouchListener((v, e) -> {
+            pinch.onTouchEvent(e);
+            if (e.getActionMasked() == MotionEvent.ACTION_UP && e.getEventTime() - e.getDownTime() < 200) {
+                focus(e.getX() / v.getWidth(), e.getY() / v.getHeight());
+            }
+            return true;
+        });
+        root.addView(frame, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setPadding(dp(8), dp(28), dp(8), 0);
+        status = chip(top, "", null);
+        clock = chip(top, "", null);
+        qualityButton = chip(top, camera.quality.label, v -> nextQuality());
+        chip(top, "Light", v -> {
+            camera.torch = !camera.torch;
+            camera.apply();
+            mark((TextView) v, camera.torch);
+        });
+        TextView grid = chip(top, "Grid", v -> {
+            overlay.grid = !overlay.grid;
+            prefs.edit().putBoolean("grid", overlay.grid).apply();
+            overlay.invalidate();
+            mark((TextView) v, overlay.grid);
+        });
+        mark(grid, overlay.grid);
+        root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setPadding(dp(8), 0, dp(8), dp(20));
+
+        LinearLayout stickRow = new LinearLayout(this);
+        stickRow.setGravity(Gravity.BOTTOM);
+        LinearLayout left = column();
+        trackButton = chip(left, "Track face", v -> setTracking(!tracking));
+        speedButton = chip(left, SPEED_NAMES[speed], v -> {
+            speed = (speed + 1) % SPEEDS.length;
+            prefs.edit().putInt("speed", speed).apply();
+            speedButton.setText(SPEED_NAMES[speed]);
+        });
+        zoomButton = chip(left, "1.0x", v -> {
+            float next = camera.zoom < 1.9f ? 2 : camera.zoom < 3.9f ? 4 : 1;
+            setZoom(next);
+        });
+        stickRow.addView(left);
+        stickRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        stickRow.addView(new JoystickView(this, (x, y, held) -> {
+            joystickHeld = held;
+            drive(x * SPEEDS[speed], y * SPEEDS[speed]);
+        }), new LinearLayout.LayoutParams(dp(150), dp(150)));
+        bottom.addView(stickRow);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        modeButton = action(row, MODES[mode], v -> {
+            if (camera.recording) return;
+            mode = (mode + 1) % MODES.length;
+            modeButton.setText(MODES[mode]);
+            styleShutter();
+        });
+        action(row, "Recenter", v -> gimbal.recenter());
+        shutter = new TextView(this);
+        shutter.setOnClickListener(v -> shutter());
+        row.addView(shutter, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        action(row, "Flip", v -> flip());
+        TextView invert = action(row, "Invert", v -> nextInvert());
+        mark(invert, invertPan || invertTilt);
+        bottom.addView(row);
+        root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        setContentView(root);
+        styleShutter();
+        showStatus();
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private TextView label(String s, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(13);
+        t.setGravity(Gravity.CENTER);
+        t.setShadowLayer(4, 0, 0, Color.BLACK);
+        if (l != null) t.setOnClickListener(l);
+        return t;
+    }
+
+    private TextView chip(ViewGroup parent, String s, View.OnClickListener l) {
+        TextView t = label(s, l);
+        t.setMinWidth(dp(64));
+        t.setPadding(dp(6), dp(10), dp(6), dp(10));
+        parent.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        if (l != null) turning.add(t);
+        return t;
+    }
+
+    private TextView action(LinearLayout row, String s, View.OnClickListener l) {
+        TextView t = label(s, l);
+        row.addView(t, new LinearLayout.LayoutParams(0, dp(64), 1));
+        turning.add(t);
+        return t;
+    }
+
+    private void mark(TextView t, boolean on) { t.setTextColor(on ? 0xFFFFC107 : Color.WHITE); }
+
+    private void styleShutter() {
+        GradientDrawable d = new GradientDrawable();
+        d.setStroke(dp(4), Color.WHITE);
+        d.setColor(mode == PHOTO ? Color.WHITE : 0xFFE53935);
+        d.setCornerRadius(camera.recording ? dp(14) : dp(36));
+        shutter.setBackground(d);
+    }
+
+    private void rotate(int r) {
+        camera.rotation = r;
+        float target = -r;
+        for (View v : turning) {
+            float from = v.getRotation();
+            // Take the short way round.
+            float delta = ((target - from) % 360 + 540) % 360 - 180;
+            v.animate().rotation(from + delta).setDuration(150).start();
+        }
+    }
+
+    private void showStatus() {
+        if (status == null) return;
+        status.setText(gimbal.ready
+                ? "Gimbal" + (gimbal.battery >= 0 ? " " + gimbal.battery + "%" : " ok")
+                : "No gimbal");
+        status.setTextColor(gimbal.ready ? 0xFF4CAF50 : 0xFFAAAAAA);
+    }
+
+    // ---- actions ----
+
+    private void shutter() {
+        if (mode == PHOTO) {
+            camera.photo();
+            return;
+        }
+        if (camera.recording) {
+            camera.stopRecording();
+        } else {
+            if (mode == VIDEO && !has(Manifest.permission.RECORD_AUDIO)) {
+                message("Allow the microphone to record video");
+                return;
+            }
+            if (camera.startRecording(mode == TIMELAPSE ? 3 : 0)) {
+                started = SystemClock.elapsedRealtime();
+                tick.run();
+            }
+        }
+        styleShutter();
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!camera.recording) {
+                clock.setText("");
+                styleShutter();
+                return;
+            }
+            long s = (SystemClock.elapsedRealtime() - started) / 1000;
+            clock.setText(String.format(Locale.ROOT, "REC %02d:%02d", s / 60, s % 60));
+            clock.setTextColor(0xFFFF5252);
+            main.postDelayed(this, 250);
+        }
+    };
+
+    private void flip() {
+        if (camera.recording || !preview.isAvailable()) return;
+        camera.front = !camera.front;
+        camera.zoom = 1;
+        camera.torch = false;
+        zoomButton.setText("1.0x");
+        overlay.face(-1, -1);
+        drive(0, 0);
+        camera.open(preview.getSurfaceTexture());
+    }
+
+    private void nextQuality() {
+        if (camera.recording) return;
+        List<Camera.Quality> list = camera.supported();
+        camera.quality = list.get((list.indexOf(camera.quality) + 1) % list.size());
+        qualityButton.setText(camera.quality.label);
+    }
+
+    private void setZoom(float z) {
+        camera.zoom = Math.max(1, Math.min(z, camera.maxZoom()));
+        zoomButton.setText(String.format(Locale.ROOT, "%.1fx", camera.zoom));
+        camera.apply();
+    }
+
+    /** Which way the motors turn is unverified on this model, so the user can flip each axis. */
+    private void nextInvert() {
+        int n = ((invertPan ? 1 : 0) + (invertTilt ? 2 : 0) + 1) % 4;
+        invertPan = (n & 1) != 0;
+        invertTilt = (n & 2) != 0;
+        prefs.edit().putBoolean("invertPan", invertPan).putBoolean("invertTilt", invertTilt).apply();
+        message(n == 0 ? "Normal direction" : n == 1 ? "Pan inverted" : n == 2 ? "Tilt inverted" : "Pan and tilt inverted");
+        for (View v : turning) {
+            if (((TextView) v).getText().equals("Invert")) mark((TextView) v, n != 0);
+        }
+    }
+
+    private void drive(float yaw, float pitch) {
+        gimbal.move(invertPan ? -yaw : yaw, invertTilt ? -pitch : pitch);
+    }
+
+    private void setTracking(boolean on) {
+        tracking = on;
+        mark(trackButton, on);
+        if (!on) {
+            overlay.face(-1, -1);
+            drive(0, 0);
+        }
+    }
+
+    /** Preview point to sensor point; the screen is portrait and the front preview is mirrored. */
+    private void focus(float x, float y) {
+        // The front preview is mirrored and its sensor is turned the other way; the two cancel on this axis.
+        if (camera.front) camera.focus(1 - y, 1 - x);
+        else camera.focus(y, 1 - x);
+    }
+
+    @Override
+    public void face(float x, float y) {
+        if (!tracking) return;
+        if (x < 0) {
+            // Hold still briefly over missed detections, then stop.
+            if (SystemClock.elapsedRealtime() - lastFace > 300) {
+                overlay.face(-1, -1);
+                if (!joystickHeld) drive(0, 0);
+            }
+            return;
+        }
+        lastFace = SystemClock.elapsedRealtime();
+        // Back sensor is mounted at 90 degrees; the front at 270, shown mirrored.
+        overlay.face(camera.front ? y : 1 - y, camera.front ? 1 - x : x);
+        if (!joystickHeld) {
+            float[] s = Tracker.speeds(x, y, camera.front, camera.rotation);
+            drive(s[0], s[1]);
+        }
+    }
+
+    @Override
+    public void message(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    /** The handle's shutter button reaches the phone as a keyboard key. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN
+                || k == KeyEvent.KEYCODE_CAMERA || k == KeyEvent.KEYCODE_ENTER) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                android.util.Log.i("Gimbal", "KEY " + KeyEvent.keyCodeToString(k));
+                shutter();
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    // ---- lifecycle ----
+
+    private void openCamera() {
+        if (has(Manifest.permission.CAMERA) && preview.isAvailable()) {
+            camera.open(preview.getSurfaceTexture());
+            main.postDelayed(() -> qualityButton.setText(camera.quality.label), 300);
+        }
+    }
+
+    private void connectGimbal() {
+        if (has(Manifest.permission.BLUETOOTH_SCAN) && has(Manifest.permission.BLUETOOTH_CONNECT)) gimbal.start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        openCamera();
+        connectGimbal();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        orientation.enable();
+        openCamera();
+        connectGimbal();
+    }
+
+    @Override
+    protected void onPause() {
+        orientation.disable();
+        setTracking(false);
+        gimbal.stop();
+        camera.close();
+        tick.run();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        gimbal.close();
+        main.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) { openCamera(); }
+    @Override
+    public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) {}
+    @Override
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
+        camera.close();
+        return true;
+    }
+    @Override
+    public void onSurfaceTextureUpdated(SurfaceTexture s) {}
+}

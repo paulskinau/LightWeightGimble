@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.lightweight.gimbal'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.lightweight.gimbal'
+        minSdk 31          // Android 12: the Moto G82 5G shipped with it
+        targetSdk 36
+        versionCode 1
+        versionName '0.1'
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // Test builds only: sign with the debug key so it installs directly.
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No runtime dependencies on purpose. JUnit is only for tests on the PC.
+dependencies { testImplementation 'junit:junit:4.13.2' }
