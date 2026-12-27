@@ -18,6 +18,8 @@ Plain Java, no third-party libraries.
   GPS off
 - Video stabilisation on the rear camera (on by default, in Settings)
 - "Wide" switches to the ultra-wide lens where the phone offers one; zooming never changes lens
+- Motion timelapse: aim and tap "Set start" and "Set end", pick 30 s to 30 min, press the shutter.
+  The gimbal goes to the start and creeps to the end while recording (played back 10x faster)
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 

@@ -36,7 +36,9 @@ final class Gimbal implements GimbalLink.Listener {
     private final Map<Integer, String> lastPayload = new HashMap<>();
     private final Set<String> heard = new HashSet<>();
     private final Set<Integer> seenKinds = new HashSet<>();
-    private long lastAttitude;
+    private long lastAttitude, attitudeAt;
+    // Signs match move(): turning right and tilting up count upwards.
+    private final Angle pan = new Angle(), tilt = new Angle();
     private BluetoothLeScanner scanner;
     private boolean active, connecting, moving;
     private int seq, yaw, pitch, logged;
@@ -87,6 +89,12 @@ final class Gimbal implements GimbalLink.Listener {
             main.removeCallbacks(drive);
             link.sendStop(frame(Duml.ID_SPEED, Duml.speed(0, 0, 1)));
         }
+    }
+
+    /** Where the gimbal points, as {pan, tilt} in degrees, or null if it has not said lately. */
+    double[] angles() {
+        if (!ready || attitudeAt == 0 || SystemClock.elapsedRealtime() - attitudeAt > 1000) return null;
+        return new double[] { pan.degrees, tilt.degrees };
     }
 
     void recenter() {
@@ -223,6 +231,9 @@ final class Gimbal implements GimbalLink.Listener {
         } else if (s.startsWith("Disconnected")) {
             connecting = moving = false;
             battery = -1;
+            attitudeAt = 0;
+            pan.reset();
+            tilt.reset();
             main.removeCallbacks(drive);
             main.removeCallbacks(timeout);
             main.postDelayed(search, 1_000);
@@ -240,6 +251,11 @@ final class Gimbal implements GimbalLink.Listener {
                     battery = level;
                     changed.run();
                 }
+            }
+            if (f.set == Duml.SET_GIMBAL && f.id == Duml.ID_ATTITUDE && p.length >= 6) {
+                pan.update((short) Duml.u16(p, 4) / 10.0);
+                tilt.update(-(short) Duml.u16(p, 0) / 10.0); // the gimbal counts downwards as positive
+                attitudeAt = SystemClock.elapsedRealtime();
             }
             if (f.set == Duml.SET_GIMBAL && f.id == Duml.ID_ATTITUDE && p.length >= 6
                     && SystemClock.elapsedRealtime() - lastAttitude >= 500) {

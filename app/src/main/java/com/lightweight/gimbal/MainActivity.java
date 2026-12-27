@@ -44,8 +44,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
-    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3;
-    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE" };
+    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3, MOTION = 4;
+    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE", "MOTION" };
+    private static final int[] MOTION_SECONDS = { 30, 60, 300, 600, 1800 };
+    private static final String[] MOTION_LENGTHS = { "30 sec", "1 min", "5 min", "10 min", "30 min" };
     private static final int[] SPEEDS = { 15, 30, 60 };
     private static final String[] SPEED_NAMES = { "Slow", "Medium", "Fast" };
 
@@ -58,7 +60,11 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private Overlay overlay;
     private OrientationEventListener orientation;
     private TextView status, clock, qualityButton, zoomButton, trackButton, speedButton,
-            modeButton, shutter, lightButton, gridButton, recenterButton;
+            modeButton, shutter, lightButton, gridButton, recenterButton, startButton, endButton;
+    private LinearLayout motionRow;
+    private Motion motion;
+    private double[] motionStart, motionEnd;
+    private int motionLength = 1;
     private TextView wideButton;
     private Meta meta;
     private View joystick;
@@ -74,6 +80,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         invertPan = prefs.getBoolean("invertPan", false);
         invertTilt = prefs.getBoolean("invertTilt", false);
         meta = new Meta(this, prefs);
+        motion = new Motion(main, motionHost);
         camera = new Camera(this, main, this, meta);
         camera.stabilise = prefs.getBoolean("stabilise", true);
         gimbal = new Gimbal(this, main, this::showStatus);
@@ -184,6 +191,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             mark((TextView) v, overlay.grid);
         });
         mark(gridButton, overlay.grid);
+        // Tall enough for the longest label to stand on its end without being cut off.
+        for (int i = 0; i < top.getChildCount(); i++) {
+            TextView t = (TextView) top.getChildAt(i);
+            t.setGravity(Gravity.CENTER);
+            t.setMinHeight(dp(96));
+        }
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(this);
@@ -204,6 +217,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             float next = camera.zoom < 1.9f ? 2 : camera.zoom < 3.9f ? 4 : 1;
             setZoom(next);
         });
+        // These are stacked closely and turn with the phone, so each needs as much height as width.
+        for (int i = 0; i < left.getChildCount(); i++) {
+            TextView t = (TextView) left.getChildAt(i);
+            t.setGravity(Gravity.CENTER);
+            t.setMinWidth(dp(80));
+            t.setMinHeight(dp(80));
+        }
         stickRow.addView(left);
         stickRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         joystick = new JoystickView(this, (x, y, held) -> {
@@ -217,13 +237,27 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         stickRow.addView(joystick, new LinearLayout.LayoutParams(dp(150), dp(150)));
         bottom.addView(stickRow);
 
+        motionRow = new LinearLayout(this);
+        startButton = action(motionRow, "Set start", v -> setPoint(true));
+        endButton = action(motionRow, "Set end", v -> setPoint(false));
+        action(motionRow, MOTION_LENGTHS[motionLength], v -> {
+            if (motion.running()) return;
+            motionLength = (motionLength + 1) % MOTION_SECONDS.length;
+            ((TextView) v).setText(MOTION_LENGTHS[motionLength]);
+        });
+        motionRow.setVisibility(View.GONE);
+        bottom.addView(motionRow);
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         modeButton = action(row, MODES[mode], v -> {
             if (camera.recording) return;
             setMode((mode + 1) % MODES.length);
         });
-        recenterButton = action(row, "Recenter", v -> gimbal.recenter());
+        recenterButton = action(row, "Recenter", v -> {
+            motion.cancel("Motion timelapse stopped");
+            gimbal.recenter();
+        });
         shutter = new TextView(this);
         shutter.setOnClickListener(v -> shutter());
         row.addView(shutter, new LinearLayout.LayoutParams(dp(72), dp(72)));
@@ -294,6 +328,11 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void showStatus() {
         if (status == null) return;
+        // The gimbal's idea of straight ahead may differ after reconnecting.
+        if (!gimbal.ready) {
+            motion.cancel("Lost the gimbal");
+            clearPoints();
+        }
         status.setText(gimbal.ready
                 ? "Gimbal" + (gimbal.battery >= 0 ? " " + gimbal.battery + "%" : " ok")
                 : "No gimbal");
@@ -303,9 +342,11 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     // ---- actions ----
 
     private void setMode(int next) {
+        motion.cancel("Motion timelapse stopped");
         // Skip portrait on phones that do not offer it.
         if (next == PORTRAIT && camera.portraitId() == null) next = VIDEO;
         mode = next;
+        motionRow.setVisibility(mode == MOTION ? View.VISIBLE : View.GONE);
         modeButton.setText(MODES[mode]);
         styleShutter();
         boolean portrait = mode == PORTRAIT;
@@ -323,7 +364,70 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         openCamera();
     }
 
+    // ---- motion timelapse ----
+
+    private void setPoint(boolean start) {
+        if (motion.running()) return;
+        double[] at = gimbal.angles();
+        if (at == null) {
+            message("Connect the gimbal first");
+            return;
+        }
+        if (start) motionStart = at;
+        else motionEnd = at;
+        mark(start ? startButton : endButton, true);
+        message(start ? "Start point saved" : "End point saved");
+    }
+
+    private void clearPoints() {
+        motionStart = motionEnd = null;
+        mark(startButton, false);
+        mark(endButton, false);
+    }
+
+    private void motionShutter() {
+        if (motion.running()) {
+            motion.cancel("Motion timelapse stopped");
+        } else if (motionStart == null || motionEnd == null) {
+            message("Aim, then tap Set start and Set end");
+        } else if (gimbal.angles() == null) {
+            message("Connect the gimbal first");
+        } else if (!camera.recording) {
+            setTracking(false);
+            gimbal.move(0, 0);
+            clock.setText("To start");
+            motion.start(motionStart, motionEnd, MOTION_SECONDS[motionLength]);
+        }
+    }
+
+    private final Motion.Host motionHost = new Motion.Host() {
+        @Override public double[] angles() { return gimbal.angles(); }
+        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
+        @Override public boolean recording() { return camera.recording; }
+
+        @Override
+        public boolean record() {
+            if (!camera.startRecording(3)) return false;
+            started = SystemClock.elapsedRealtime();
+            tick.run();
+            styleShutter();
+            return true;
+        }
+
+        @Override
+        public void done(String text) {
+            if (camera.recording) camera.stopRecording();
+            clock.setText("");
+            styleShutter();
+            message(text);
+        }
+    };
+
     private void shutter() {
+        if (mode == MOTION) {
+            motionShutter();
+            return;
+        }
         if (mode == PORTRAIT) {
             if (preview.isAvailable()) camera.savePreview(preview.getBitmap(1080, 1920));
             return; // a still, so do not fall through to recording
@@ -475,6 +579,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void drive(float yaw, float pitch) {
+        if (motion.running()) return; // the timelapse is steering
         gimbal.move(invertPan ? -yaw : yaw, invertTilt ? -pitch : pitch);
     }
 
@@ -589,6 +694,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         camera.close();
         tick.run();
         super.onPause();
+        motion.cancel("Motion timelapse stopped");
         meta.stop();
     }
 
