@@ -3,6 +3,7 @@ package com.lightweight.gimbal;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -55,7 +56,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private Overlay overlay;
     private OrientationEventListener orientation;
     private TextView status, clock, qualityButton, zoomButton, trackButton, speedButton,
-            modeButton, shutter;
+            modeButton, shutter, lightButton, gridButton, recenterButton;
+    private View joystick;
     private int mode = VIDEO, speed, turns;
     private boolean tracking, joystickHeld, invertPan, invertTilt;
     private long started, lastFace, lastFaceLog;
@@ -156,18 +158,18 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         status = chip(top, "", null);
         clock = chip(top, "", null);
         qualityButton = chip(top, camera.quality.label, v -> nextQuality());
-        chip(top, "Light", v -> {
+        lightButton = chip(top, "Light", v -> {
             camera.torch = !camera.torch;
             camera.apply();
             mark((TextView) v, camera.torch);
         });
-        TextView grid = chip(top, "Grid", v -> {
+        gridButton = chip(top, "Grid", v -> {
             overlay.grid = !overlay.grid;
             prefs.edit().putBoolean("grid", overlay.grid).apply();
             overlay.invalidate();
             mark((TextView) v, overlay.grid);
         });
-        mark(grid, overlay.grid);
+        mark(gridButton, overlay.grid);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(this);
@@ -189,14 +191,15 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         });
         stickRow.addView(left);
         stickRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        stickRow.addView(new JoystickView(this, (x, y, held) -> {
+        joystick = new JoystickView(this, (x, y, held) -> {
             joystickHeld = held;
             // Turn the stick with the phone, so "up" stays up when held sideways.
             int r = camera.rotation;
             float right = r == 90 ? y : r == 180 ? -x : r == 270 ? -y : x;
             float up = r == 90 ? -x : r == 180 ? -y : r == 270 ? x : y;
             drive(right * SPEEDS[speed], up * SPEEDS[speed]);
-        }), new LinearLayout.LayoutParams(dp(150), dp(150)));
+        });
+        stickRow.addView(joystick, new LinearLayout.LayoutParams(dp(150), dp(150)));
         bottom.addView(stickRow);
 
         LinearLayout row = new LinearLayout(this);
@@ -207,17 +210,17 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             modeButton.setText(MODES[mode]);
             styleShutter();
         });
-        action(row, "Recenter", v -> gimbal.recenter());
+        recenterButton = action(row, "Recenter", v -> gimbal.recenter());
         shutter = new TextView(this);
         shutter.setOnClickListener(v -> shutter());
         row.addView(shutter, new LinearLayout.LayoutParams(dp(72), dp(72)));
         action(row, "Flip", v -> flip());
-        TextView invert = action(row, "Invert", v -> nextInvert());
-        mark(invert, invertPan || invertTilt);
+        action(row, "Settings", v -> settings());
         bottom.addView(row);
         root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         setContentView(root);
+        showControls();
         styleShutter();
         showStatus();
     }
@@ -345,16 +348,49 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         camera.apply();
     }
 
-    /** Which way the motors turn is unverified on this model, so the user can flip each axis. */
-    private void nextInvert() {
-        int n = ((invertPan ? 1 : 0) + (invertTilt ? 2 : 0) + 1) % 4;
-        invertPan = (n & 1) != 0;
-        invertTilt = (n & 2) != 0;
-        prefs.edit().putBoolean("invertPan", invertPan).putBoolean("invertTilt", invertTilt).apply();
-        message(n == 0 ? "Normal direction" : n == 1 ? "Pan inverted" : n == 2 ? "Tilt inverted" : "Pan and tilt inverted");
-        for (View v : turning) {
-            if (((TextView) v).getText().equals("Invert")) mark((TextView) v, n != 0);
+    // ---- settings ----
+
+    // Each on-screen control that can be hidden: its preference key and its name in the list.
+    private static final String[] HIDEABLE = {
+        "joystick", "track", "speed", "zoom", "recenter", "light", "grid" };
+    private static final String[] SETTINGS = {
+        "On-screen joystick", "Track face button", "Speed button", "Zoom button",
+        "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt" };
+
+    private boolean shown(String key) { return prefs.getBoolean("show_" + key, true); }
+
+    private void showControls() {
+        View[] views = { joystick, trackButton, speedButton, zoomButton, recenterButton, lightButton, gridButton };
+        for (int i = 0; i < views.length; i++) {
+            // Recenter keeps its space so the shutter stays in the middle.
+            int hidden = views[i] == recenterButton ? View.INVISIBLE : View.GONE;
+            views[i].setVisibility(shown(HIDEABLE[i]) ? View.VISIBLE : hidden);
         }
+    }
+
+    private void settings() {
+        drive(0, 0);
+        boolean[] on = new boolean[SETTINGS.length];
+        for (int i = 0; i < HIDEABLE.length; i++) on[i] = shown(HIDEABLE[i]);
+        on[HIDEABLE.length] = invertPan;
+        on[HIDEABLE.length + 1] = invertTilt;
+        new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setMultiChoiceItems(SETTINGS, on, (dialog, i, checked) -> {
+                    if (i < HIDEABLE.length) {
+                        prefs.edit().putBoolean("show_" + HIDEABLE[i], checked).apply();
+                        showControls();
+                    } else if (i == HIDEABLE.length) {
+                        invertPan = checked;
+                        prefs.edit().putBoolean("invertPan", checked).apply();
+                    } else {
+                        invertTilt = checked;
+                        prefs.edit().putBoolean("invertTilt", checked).apply();
+                    }
+                })
+                .setPositiveButton("Done", null)
+                .setNeutralButton("Button guide", (dialog, i) -> Guide.show(this))
+                .show();
     }
 
     private void drive(float yaw, float pitch) {

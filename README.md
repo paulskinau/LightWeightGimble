@@ -9,7 +9,8 @@ Plain Java, no third-party libraries.
 - On-screen joystick with three speeds, recenter, face tracking
 - Handle buttons: shutter takes a photo or starts/stops recording, switch flips
   camera, zoom slider zooms, trigger toggles face tracking
-- "Invert" flips pan or tilt if the gimbal turns the wrong way
+- Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
+- Settings > Button guide: a drawing of the handle and what each button does
 
 Follow / tilt-lock / FPV / SpinShot modes are switched with the gimbal's own M
 button (per the DJI manual); the app has no control for them.
