@@ -42,8 +42,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private static final String[] PERMISSIONS = {
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT };
-    private static final int PHOTO = 0, VIDEO = 1, TIMELAPSE = 2;
-    private static final String[] MODES = { "PHOTO", "VIDEO", "TIMELAPSE" };
+    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3;
+    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE" };
     private static final int[] SPEEDS = { 15, 30, 60 };
     private static final String[] SPEED_NAMES = { "Slow", "Medium", "Fast" };
 
@@ -206,9 +206,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         row.setGravity(Gravity.CENTER_VERTICAL);
         modeButton = action(row, MODES[mode], v -> {
             if (camera.recording) return;
-            mode = (mode + 1) % MODES.length;
-            modeButton.setText(MODES[mode]);
-            styleShutter();
+            setMode((mode + 1) % MODES.length);
         });
         recenterButton = action(row, "Recenter", v -> gimbal.recenter());
         shutter = new TextView(this);
@@ -263,7 +261,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void styleShutter() {
         GradientDrawable d = new GradientDrawable();
         d.setStroke(dp(4), Color.WHITE);
-        d.setColor(mode == PHOTO ? Color.WHITE : 0xFFE53935);
+        d.setColor(mode == PHOTO || mode == PORTRAIT ? Color.WHITE : 0xFFE53935);
         d.setCornerRadius(camera.recording ? dp(14) : dp(36));
         shutter.setBackground(d);
     }
@@ -289,8 +287,30 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     // ---- actions ----
 
+    private void setMode(int next) {
+        // Skip portrait on phones that do not offer it.
+        if (next == PORTRAIT && camera.portraitId() == null) next = VIDEO;
+        mode = next;
+        modeButton.setText(MODES[mode]);
+        styleShutter();
+        boolean portrait = mode == PORTRAIT;
+        if (camera.portrait == portrait) return;
+        camera.portrait = portrait;
+        if (portrait && camera.front) {
+            camera.front = false;
+            message("Portrait uses the rear camera");
+        }
+        camera.zoom = 1;
+        zoomButton.setText("1.0x");
+        overlay.face(-1, -1);
+        drive(0, 0);
+        openCamera();
+    }
+
     private void shutter() {
-        if (mode == PHOTO) {
+        if (mode == PORTRAIT) {
+            if (preview.isAvailable()) camera.savePreview(preview.getBitmap(1080, 1920));
+        } else if (mode == PHOTO) {
             camera.photo();
             return;
         }
@@ -326,6 +346,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void flip() {
         if (camera.recording || !preview.isAvailable()) return;
+        if (mode == PORTRAIT) {
+            message("Portrait uses the rear camera");
+            return;
+        }
         camera.front = !camera.front;
         camera.zoom = 1;
         camera.torch = false;
@@ -357,7 +381,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         "On-screen joystick", "Track face button", "Speed button", "Zoom button",
         "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt" };
 
-    private boolean shown(String key) { return prefs.getBoolean("show_" + key, true); }
+    private boolean shown(String key) { return prefs.getBoolean("show_" + key, !key.equals("joystick")); }
 
     private void showControls() {
         View[] views = { joystick, trackButton, speedButton, zoomButton, recenterButton, lightButton, gridButton };

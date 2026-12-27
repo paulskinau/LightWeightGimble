@@ -6,8 +6,11 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.*;
+import android.hardware.camera2.params.Capability;
 import android.hardware.camera2.params.Face;
 import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
@@ -80,6 +83,8 @@ final class Camera {
     private int generation, cameraNumber;
 
     boolean front, torch;
+    /** Blurred background, using the phone's own effect. Rear camera only. */
+    boolean portrait;
     boolean recording;
     float zoom = 1;
     Quality quality = ALL[0];
@@ -96,7 +101,39 @@ final class Camera {
         io = new Handler(t.getLooper());
     }
 
+    /**
+     * The camera that offers background blur for stills, or null. Some phones leave it out of
+     * the camera list, so ids just past the listed ones are tried as well.
+     */
+    String portraitId() {
+        for (int n = 0; n < 8; n++) {
+            try {
+                CameraCharacteristics c = manager.getCameraCharacteristics(String.valueOf(n));
+                Integer facing = c.get(CameraCharacteristics.LENS_FACING);
+                Capability[] modes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_EXTENDED_SCENE_MODE_CAPABILITIES);
+                if (facing == null || facing != CameraMetadata.LENS_FACING_BACK || modes == null) continue;
+                for (Capability m : modes) {
+                    if (m.getMode() == CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS) {
+                        return String.valueOf(n);
+                    }
+                }
+            } catch (CameraAccessException | RuntimeException e) {
+                // No camera with this number.
+            }
+        }
+        return null;
+    }
+
+    private void blur(CaptureRequest.Builder b) {
+        if (!portrait) return;
+        b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_USE_EXTENDED_SCENE_MODE);
+        b.set(CaptureRequest.CONTROL_EXTENDED_SCENE_MODE,
+                CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS);
+    }
+
     private String cameraId() throws CameraAccessException {
+        String blurred = portrait ? portraitId() : null;
+        if (blurred != null) return blurred;
         int want = front ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK;
         for (String id : manager.getCameraIdList()) {
             Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
@@ -225,6 +262,7 @@ final class Camera {
     void apply() {
         if (session == null) return;
         request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        blur(request);
         request.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         request.set(CaptureRequest.FLASH_MODE,
                 torch ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
@@ -289,12 +327,36 @@ final class Camera {
         try {
             CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());
+            blur(b);
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
             b.set(CaptureRequest.JPEG_ORIENTATION, orientation());
             session.capture(b.build(), null, main);
         } catch (CameraAccessException | RuntimeException e) {
             fail("Photo failed", e);
         }
+    }
+
+    /**
+     * Saves a frame of the blurred preview as the portrait photo. Asking the camera for a still
+     * with the blur on stalls on the Moto G82, so this is the preview's resolution.
+     */
+    void savePreview(Bitmap upright) {
+        int turn = rotation;
+        io.post(() -> {
+            try {
+                Matrix m = new Matrix();
+                m.postRotate(turn);
+                Bitmap bitmap = Bitmap.createBitmap(upright, 0, 0, upright.getWidth(), upright.getHeight(), m, true);
+                Uri uri = create(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/jpeg", "DCIM/Gimbal");
+                try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out);
+                }
+                publish(uri);
+                main.post(() -> listener.message("Photo saved"));
+            } catch (IOException | RuntimeException e) {
+                main.post(() -> fail("Photo not saved", e));
+            }
+        });
     }
 
     private Uri create(Uri collection, String mime, String folder) {

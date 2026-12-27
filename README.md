@@ -3,6 +3,8 @@ A light weight camera app for Android, made for the DJI Osmo Mobile SE (advertis
 Plain Java, no third-party libraries.
 
 ## Features
+- Portrait (blurred background) photos with the rear camera, where the phone offers it; saved at
+  preview resolution (1080x1920)
 - Photo, video (up to what the camera reports: 720p30, 1080p30/60, 4K30) and timelapse
 - Front/rear camera, pinch zoom, tap to focus, light, grid
 - Connects to the gimbal by itself and shows its battery

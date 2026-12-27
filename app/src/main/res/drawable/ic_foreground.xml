@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A phone held by a gimbal arm. Kept inside the 66dp safe circle of an adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M59,44H68Q73,44 72,49L70,58Q69,62 65,63L54,66"
+        android:strokeColor="#FFFF8A1F" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M53.5,66H54.5A5,5 0,0 1,59.5 71V79A5,5 0,0 1,54.5 84H53.5A5,5 0,0 1,48.5 79V71A5,5 0,0 1,53.5 66Z"
+        android:fillColor="#FFE6EBF2" />
+    <path android:pathData="M51.6,72.5a2.4,2.4 0,1 0,4.8 0a2.4,2.4 0,1 0,-4.8 0Z"
+        android:fillColor="#FF14213D" />
+    <path android:pathData="M40.5,27H54.5A4.5,4.5 0,0 1,59 31.5V58.5A4.5,4.5 0,0 1,54.5 63H40.5A4.5,4.5 0,0 1,36 58.5V31.5A4.5,4.5 0,0 1,40.5 27Z"
+        android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M40.5,31H54.5A2,2 0,0 1,56.5 33V57A2,2 0,0 1,54.5 59H40.5A2,2 0,0 1,38.5 57V33A2,2 0,0 1,40.5 31Z"
+        android:fillColor="#FF26395F" />
+    <path android:pathData="M41,45a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0Z"
+        android:strokeColor="#FFFF8A1F" android:strokeWidth="2.6"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M45.5,45a2,2 0,1 0,4 0a2,2 0,1 0,-4 0Z"
+        android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M67.9,45.5a3.6,3.6 0,1 0,7.2 0a3.6,3.6 0,1 0,-7.2 0Z"
+        android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M50.4,66a3.6,3.6 0,1 0,7.2 0a3.6,3.6 0,1 0,-7.2 0Z"
+        android:fillColor="#FFFF8A1F" />
+</vector>
