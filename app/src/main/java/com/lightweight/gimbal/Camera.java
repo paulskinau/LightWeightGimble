@@ -16,6 +16,7 @@ import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.location.Location;
 import android.media.CamcorderProfile;
 import android.media.Image;
 import android.media.ImageReader;
@@ -70,6 +71,9 @@ final class Camera {
     private final Handler io;
     private final Listener listener;
     private final CameraManager manager;
+    private final Meta meta;
+    /** The latest preview frame's settings, for the portrait photo's metadata. */
+    private CaptureResult lastFrame;
 
     private CameraDevice device;
     private CameraCaptureSession session;
@@ -85,13 +89,21 @@ final class Camera {
     boolean front, torch;
     /** Blurred background, using the phone's own effect. Rear camera only. */
     boolean portrait;
+    /** The ultra-wide lens in place of the main rear one. */
+    boolean wide;
+    /** The phone's video stabilisation, on the cameras that have it. */
+    boolean stabilise = true;
+    private String wideId;
+    private float wideFactor;
+    private boolean wideSearched;
     boolean recording;
     float zoom = 1;
     Quality quality = ALL[0];
     /** Clockwise rotation of the phone from portrait, used to tag photos and video. */
     int rotation;
 
-    Camera(Context c, Handler main, Listener l) {
+    Camera(Context c, Handler main, Listener l, Meta meta) {
+        this.meta = meta;
         context = c;
         this.main = main;
         listener = l;
@@ -131,7 +143,42 @@ final class Camera {
                 CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS);
     }
 
+    /**
+     * The ultra-wide rear camera, or null. Like the blur camera it may be left out of the camera
+     * list. Very small sensors are skipped, as those are macro and depth cameras.
+     */
+    String wideId() {
+        if (wideSearched) return wideId;
+        wideSearched = true;
+        double main = 0, widest = 0;
+        for (int n = 0; n < 8; n++) {
+            try {
+                CameraCharacteristics c = manager.getCameraCharacteristics(String.valueOf(n));
+                Integer facing = c.get(CameraCharacteristics.LENS_FACING);
+                if (facing == null || facing != CameraMetadata.LENS_FACING_BACK) continue;
+                Size pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                float width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE).getWidth();
+                float focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)[0];
+                double view = width / (2 * focal); // tangent of half the horizontal angle
+                if (main == 0) main = view;        // the first rear camera is the main one
+                if ((long) pixels.getWidth() * pixels.getHeight() >= 5_000_000 && view > widest) {
+                    widest = view;
+                    wideId = String.valueOf(n);
+                }
+            } catch (CameraAccessException | RuntimeException e) {
+                // No camera with this number.
+            }
+        }
+        if (widest < main * 1.2) wideId = null;
+        else wideFactor = (float) (main / widest);
+        return wideId;
+    }
+
+    /** The zoom to show, relative to the main camera. */
+    float shownZoom() { return wide ? wideFactor * zoom : zoom; }
+
     private String cameraId() throws CameraAccessException {
+        if (wide && !front && !portrait && wideId() != null) return wideId();
         String blurred = portrait ? portraitId() : null;
         if (blurred != null) return blurred;
         int want = front ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK;
@@ -211,7 +258,8 @@ final class Camera {
                 boolean size = false, rate = false;
                 for (Size s : sizes) size |= s.getWidth() == q.width && s.getHeight() == q.height;
                 for (Range<Integer> r : rates) rate |= r.getUpper() >= q.fps;
-                if (size && rate && CamcorderProfile.hasProfile(cameraNumber, profile)) out.add(q);
+                // Hidden cameras have no profiles of their own; the main camera's stand in.
+                if (size && rate && CamcorderProfile.hasProfile(wide ? 0 : cameraNumber, profile)) out.add(q);
             }
         }
         if (out.isEmpty()) out.add(ALL[ALL.length - 1]);
@@ -263,6 +311,11 @@ final class Camera {
         if (session == null) return;
         request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
         blur(request);
+        int steady = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
+        for (int m : chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)) {
+            if (stabilise && !portrait && m == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) steady = m;
+        }
+        request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
         request.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         request.set(CaptureRequest.FLASH_MODE,
                 torch ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
@@ -285,6 +338,7 @@ final class Camera {
     private final CameraCaptureSession.CaptureCallback onFrame = new CameraCaptureSession.CaptureCallback() {
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult result) {
+            lastFrame = result;
             Face best = null;
             Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
             if (faces != null) {
@@ -342,6 +396,10 @@ final class Camera {
      */
     void savePreview(Bitmap upright) {
         int turn = rotation;
+        CaptureResult shot = lastFrame;
+        Location where = meta.location();
+        boolean wasFront = front;
+        float wasZoom = zoom;
         io.post(() -> {
             try {
                 Matrix m = new Matrix();
@@ -351,6 +409,7 @@ final class Camera {
                 try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out);
                 }
+                meta.photo(uri, shot, where, wasFront, wasZoom, bitmap.getWidth(), bitmap.getHeight());
                 publish(uri);
                 main.post(() -> listener.message("Photo saved"));
             } catch (IOException | RuntimeException e) {
@@ -384,6 +443,7 @@ final class Camera {
             try (OutputStream out = resolver.openOutputStream(uri)) {
                 out.write(jpeg);
             }
+            meta.photo(uri, null, meta.location(), front, zoom, image.getWidth(), image.getHeight());
             publish(uri);
             main.post(() -> listener.message("Photo saved"));
         } catch (IOException | RuntimeException e) {
@@ -398,7 +458,7 @@ final class Camera {
         if (session == null || recording) return false;
         try {
             video = create(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/mp4", "DCIM/Gimbal");
-            file = context.getContentResolver().openFileDescriptor(video, "w");
+            file = context.getContentResolver().openFileDescriptor(video, "rw");
             recorder = new MediaRecorder(context);
             boolean lapse = captureFps > 0;
             if (!lapse) recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER);
@@ -418,6 +478,8 @@ final class Camera {
                 recorder.setAudioChannels(2);
             }
             recorder.setOrientationHint(orientation());
+            Location where = meta.location();
+            if (where != null) recorder.setLocation((float) where.getLatitude(), (float) where.getLongitude());
             recorder.prepare();
             session.close();
             session = null;
@@ -449,6 +511,7 @@ final class Camera {
         }
         if (saved) {
             release();
+            Meta.video(context, video, 0);
             publish(video);
             video = null;
             listener.message("Video saved");

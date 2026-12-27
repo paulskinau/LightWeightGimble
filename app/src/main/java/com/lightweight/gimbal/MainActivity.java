@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -41,7 +42,8 @@ import java.util.Locale;
 public final class MainActivity extends Activity implements Camera.Listener, TextureView.SurfaceTextureListener {
     private static final String[] PERMISSIONS = {
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT };
+        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
+        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
     private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3;
     private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE" };
     private static final int[] SPEEDS = { 15, 30, 60 };
@@ -57,6 +59,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private OrientationEventListener orientation;
     private TextView status, clock, qualityButton, zoomButton, trackButton, speedButton,
             modeButton, shutter, lightButton, gridButton, recenterButton;
+    private TextView wideButton;
+    private Meta meta;
     private View joystick;
     private int mode = VIDEO, speed, turns;
     private boolean tracking, joystickHeld, invertPan, invertTilt;
@@ -69,7 +73,9 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         speed = prefs.getInt("speed", 1);
         invertPan = prefs.getBoolean("invertPan", false);
         invertTilt = prefs.getBoolean("invertTilt", false);
-        camera = new Camera(this, main, this);
+        meta = new Meta(this, prefs);
+        camera = new Camera(this, main, this, meta);
+        camera.stabilise = prefs.getBoolean("stabilise", true);
         gimbal = new Gimbal(this, main, this::showStatus);
         gimbal.trigger = () -> setTracking(!tracking);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -163,6 +169,14 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             camera.apply();
             mark((TextView) v, camera.torch);
         });
+        chip(top, "Gallery", v -> {
+            if (camera.recording) {
+                message("Stop recording first");
+                return;
+            }
+            drive(0, 0);
+            startActivity(new Intent(this, GalleryActivity.class));
+        });
         gridButton = chip(top, "Grid", v -> {
             overlay.grid = !overlay.grid;
             prefs.edit().putBoolean("grid", overlay.grid).apply();
@@ -185,6 +199,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             prefs.edit().putInt("speed", speed).apply();
             speedButton.setText(SPEED_NAMES[speed]);
         });
+        wideButton = chip(left, "Wide", v -> toggleWide());
         zoomButton = chip(left, "1.0x", v -> {
             float next = camera.zoom < 1.9f ? 2 : camera.zoom < 3.9f ? 4 : 1;
             setZoom(next);
@@ -296,6 +311,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         boolean portrait = mode == PORTRAIT;
         if (camera.portrait == portrait) return;
         camera.portrait = portrait;
+        wideOff();
         if (portrait && camera.front) {
             camera.front = false;
             message("Portrait uses the rear camera");
@@ -310,6 +326,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void shutter() {
         if (mode == PORTRAIT) {
             if (preview.isAvailable()) camera.savePreview(preview.getBitmap(1080, 1920));
+            return; // a still, so do not fall through to recording
         } else if (mode == PHOTO) {
             camera.photo();
             return;
@@ -351,6 +368,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             return;
         }
         camera.front = !camera.front;
+        wideOff();
         camera.zoom = 1;
         camera.torch = false;
         zoomButton.setText("1.0x");
@@ -368,27 +386,57 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void setZoom(float z) {
         camera.zoom = Math.max(1, Math.min(z, camera.maxZoom()));
-        zoomButton.setText(String.format(Locale.ROOT, "%.1fx", camera.zoom));
+        showZoom();
         camera.apply();
+    }
+
+    private void showZoom() {
+        zoomButton.setText(String.format(Locale.ROOT, "%.1fx", camera.shownZoom()));
+    }
+
+    /** Switches the ultra-wide lens on or off. Only this button does; zooming never changes lens. */
+    private void toggleWide() {
+        if (camera.recording || !preview.isAvailable()) return;
+        if (camera.front || camera.portrait) {
+            message("Wide uses the rear camera, outside portrait mode");
+            return;
+        }
+        camera.wide = !camera.wide;
+        camera.zoom = 1;
+        mark(wideButton, camera.wide);
+        showZoom();
+        overlay.face(-1, -1);
+        drive(0, 0);
+        camera.open(preview.getSurfaceTexture());
+        qualityButton.setText(camera.quality.label);
+    }
+
+    /** Leaves wide, for the cameras that have no ultra-wide lens. */
+    private void wideOff() {
+        camera.wide = false;
+        mark(wideButton, false);
     }
 
     // ---- settings ----
 
     // Each on-screen control that can be hidden: its preference key and its name in the list.
     private static final String[] HIDEABLE = {
-        "joystick", "track", "speed", "zoom", "recenter", "light", "grid" };
+        "joystick", "track", "speed", "zoom", "wide", "recenter", "light", "grid" };
     private static final String[] SETTINGS = {
-        "On-screen joystick", "Track face button", "Speed button", "Zoom button",
-        "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt" };
+        "On-screen joystick", "Track face button", "Speed button", "Zoom button", "Wide lens button",
+        "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt",
+        "Save location in photos and videos", "Video stabilisation (rear camera)" };
 
     private boolean shown(String key) { return prefs.getBoolean("show_" + key, !key.equals("joystick")); }
 
     private void showControls() {
-        View[] views = { joystick, trackButton, speedButton, zoomButton, recenterButton, lightButton, gridButton };
+        View[] views = { joystick, trackButton, speedButton, zoomButton, wideButton, recenterButton, lightButton, gridButton };
         for (int i = 0; i < views.length; i++) {
             // Recenter keeps its space so the shutter stays in the middle.
             int hidden = views[i] == recenterButton ? View.INVISIBLE : View.GONE;
-            views[i].setVisibility(shown(HIDEABLE[i]) ? View.VISIBLE : hidden);
+            // No wide button on a phone without an ultra-wide lens.
+            boolean there = views[i] != wideButton || camera.wideId() != null;
+            views[i].setVisibility(there && shown(HIDEABLE[i]) ? View.VISIBLE : hidden);
         }
     }
 
@@ -398,6 +446,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         for (int i = 0; i < HIDEABLE.length; i++) on[i] = shown(HIDEABLE[i]);
         on[HIDEABLE.length] = invertPan;
         on[HIDEABLE.length + 1] = invertTilt;
+        on[HIDEABLE.length + 2] = meta.saveLocation();
+        on[HIDEABLE.length + 3] = camera.stabilise;
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMultiChoiceItems(SETTINGS, on, (dialog, i, checked) -> {
@@ -407,6 +457,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                     } else if (i == HIDEABLE.length) {
                         invertPan = checked;
                         prefs.edit().putBoolean("invertPan", checked).apply();
+                    } else if (i == HIDEABLE.length + 2) {
+                        prefs.edit().putBoolean(Meta.SAVE_LOCATION, checked).apply();
+                        meta.start();
+                    } else if (i == HIDEABLE.length + 3) {
+                        camera.stabilise = checked;
+                        prefs.edit().putBoolean("stabilise", checked).apply();
+                        camera.apply();
                     } else {
                         invertTilt = checked;
                         prefs.edit().putBoolean("invertTilt", checked).apply();
@@ -512,11 +569,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         openCamera();
         connectGimbal();
+        meta.start(); // location may only just have been allowed
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        meta.start();
         orientation.enable();
         openCamera();
         connectGimbal();
@@ -530,6 +589,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         camera.close();
         tick.run();
         super.onPause();
+        meta.stop();
     }
 
     @Override

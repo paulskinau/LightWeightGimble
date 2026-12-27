@@ -11,6 +11,13 @@ Plain Java, no third-party libraries.
 - On-screen joystick with three speeds, recenter, face tracking
 - Handle buttons: shutter takes a photo or starts/stops recording, switch flips
   camera, zoom slider zooms, trigger toggles face tracking
+- Gallery: view photos and videos taken with the app, delete them, and trim videos into a new copy
+  (no re-encoding; the start snaps back to a key frame)
+- Metadata: photos carry EXIF (camera settings, time and offset, make, model, zoom, compass
+  direction, GPS); videos carry date, location, make and model. "Save location" in Settings turns
+  GPS off
+- Video stabilisation on the rear camera (on by default, in Settings)
+- "Wide" switches to the ultra-wide lens where the phone offers one; zooming never changes lens
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 
