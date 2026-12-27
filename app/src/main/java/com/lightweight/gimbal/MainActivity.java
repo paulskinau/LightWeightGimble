@@ -58,7 +58,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             modeButton, shutter;
     private int mode = VIDEO, speed, turns;
     private boolean tracking, joystickHeld, invertPan, invertTilt;
-    private long started, lastFace;
+    private long started, lastFace, lastFaceLog;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -69,6 +69,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         invertTilt = prefs.getBoolean("invertTilt", false);
         camera = new Camera(this, main, this);
         gimbal = new Gimbal(this, main, this::showStatus);
+        gimbal.trigger = () -> setTracking(!tracking);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         build();
         WindowInsetsController bars = getWindow().getInsetsController();
@@ -190,7 +191,11 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         stickRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         stickRow.addView(new JoystickView(this, (x, y, held) -> {
             joystickHeld = held;
-            drive(x * SPEEDS[speed], y * SPEEDS[speed]);
+            // Turn the stick with the phone, so "up" stays up when held sideways.
+            int r = camera.rotation;
+            float right = r == 90 ? y : r == 180 ? -x : r == 270 ? -y : x;
+            float up = r == 90 ? -x : r == 180 ? -y : r == 270 ? x : y;
+            drive(right * SPEEDS[speed], up * SPEEDS[speed]);
         }), new LinearLayout.LayoutParams(dp(150), dp(150)));
         bottom.addView(stickRow);
 
@@ -384,6 +389,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             return;
         }
         lastFace = SystemClock.elapsedRealtime();
+        if (lastFace - lastFaceLog > 1000) {
+            lastFaceLog = lastFace;
+            android.util.Log.i("Gimbal", "FACE " + x + " " + y + " front=" + camera.front + " rotation=" + camera.rotation);
+        }
         // Back sensor is mounted at 90 degrees; the front at 270, shown mirrored.
         overlay.face(camera.front ? y : 1 - y, camera.front ? 1 - x : x);
         if (!joystickHeld) {
@@ -397,14 +406,28 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
 
-    /** The handle's shutter button reaches the phone as a keyboard key. */
+    // Linux key codes the handle sends that Android 13 has no name for.
+    private static final int SCAN_SWITCH = 241, SCAN_ZOOM_IN = 418, SCAN_ZOOM_OUT = 419;
+
+    /** The handle's buttons reach the phone as keyboard keys once it is paired. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            android.util.Log.i("Gimbal", "KEY " + KeyEvent.keyCodeToString(k) + " scan " + e.getScanCode()
+                    + " from " + (e.getDevice() == null ? "?" : e.getDevice().getName()));
+        }
+        int scan = e.getScanCode();
+        if (scan == SCAN_SWITCH || scan == SCAN_ZOOM_IN || scan == SCAN_ZOOM_OUT) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                if (scan != SCAN_SWITCH) setZoom(scan == SCAN_ZOOM_IN ? camera.zoom * 1.15f : camera.zoom / 1.15f);
+                else if (e.getRepeatCount() == 0) flip();
+            }
+            return true;
+        }
         if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN
                 || k == KeyEvent.KEYCODE_CAMERA || k == KeyEvent.KEYCODE_ENTER) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-                android.util.Log.i("Gimbal", "KEY " + KeyEvent.keyCodeToString(k));
                 shutter();
             }
             return true;

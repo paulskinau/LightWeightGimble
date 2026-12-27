@@ -7,10 +7,12 @@ Plain Java, no third-party libraries.
 - Front/rear camera, pinch zoom, tap to focus, light, grid
 - Connects to the gimbal by itself and shows its battery
 - On-screen joystick with three speeds, recenter, face tracking
-- Handle shutter button takes a photo or starts/stops recording
+- Handle buttons: shutter takes a photo or starts/stops recording, switch flips
+  camera, zoom slider zooms, trigger toggles face tracking
 - "Invert" flips pan or tilt if the gimbal turns the wrong way
 
-Not implemented: follow / tilt-lock / FPV / spin mode switching (commands unknown).
+Follow / tilt-lock / FPV / SpinShot modes are switched with the gimbal's own M
+button (per the DJI manual); the app has no control for them.
 
 ## Build and install
 Needs JDK 17+ and the Android SDK (platform 36, build-tools 36). Enable USB debugging on the phone, then:
@@ -25,8 +27,11 @@ The release build is signed with the debug key; it is for testing only.
 - Confirmed: connect, framing and checksums, battery (set 05 id 06), attitude push (set 04 id 05).
 - The on-screen controls drive the gimbal (confirmed by hand on 2026-12-27).
 - Checked on the gimbal: pan and tilt directions are right with Invert off,
-  recenter works, and recording continues while panning. Face tracking and the
-  handle buttons are still untested.
+  recenter works, and recording continues while panning. Face tracking follows
+  left and right with the front camera in portrait.
+- Handle keys need the gimbal paired with the phone (the app asks). Shutter is
+  volume up, switch is scan code 241, zoom is 418/419. The trigger arrives as
+  bit 0x10 in byte 4 of set 04 id 57.
 - With the motors inactive (no phone mounted), commands are ignored, although
   the angle command (set 04 id 14, type 0x40) still answers 00 (success).
 - A PC paired with the gimbal takes its connection; remove it there first.

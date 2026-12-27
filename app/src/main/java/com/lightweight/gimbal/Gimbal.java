@@ -43,6 +43,11 @@ final class Gimbal implements GimbalLink.Listener {
 
     boolean ready;
     int battery = -1;
+    /** Run when the handle's trigger is pressed once. */
+    Runnable trigger;
+    private BluetoothDevice device;
+    private int buttons;
+    private boolean askedToPair, tryPaired;
 
     Gimbal(Context c, Handler main, Runnable changed) {
         context = c;
@@ -136,6 +141,17 @@ final class Gimbal implements GimbalLink.Listener {
                         return;
                     }
                 }
+                // Once paired it also stays linked without appearing in that list, so try it directly.
+                // Alternate with scanning, in case the paired one is switched off.
+                tryPaired = !tryPaired;
+                if (tryPaired) {
+                    for (BluetoothDevice d : adapter.getBondedDevices()) {
+                        if (isGimbal(d.getName())) {
+                            connect(d);
+                            return;
+                        }
+                    }
+                }
                 scanner = adapter.getBluetoothLeScanner();
                 if (scanner != null) {
                     scanner.startScan(null,
@@ -171,6 +187,7 @@ final class Gimbal implements GimbalLink.Listener {
         Log.i(TAG, "Connecting to " + d.getName());
         stopScan();
         connecting = true;
+        device = d;
         link.connect(context, d);
         main.postDelayed(timeout, 15_000);
     }
@@ -198,6 +215,11 @@ final class Gimbal implements GimbalLink.Listener {
         if (isReady) {
             connecting = false;
             main.removeCallbacks(timeout);
+            // The shutter and other handle keys only reach Android once the gimbal is paired.
+            if (!askedToPair && device != null && device.getBondState() == BluetoothDevice.BOND_NONE) {
+                askedToPair = true;
+                Log.i(TAG, "Asking to pair: " + device.createBond());
+            }
         } else if (s.startsWith("Disconnected")) {
             connecting = moving = false;
             battery = -1;
@@ -224,6 +246,19 @@ final class Gimbal implements GimbalLink.Listener {
                 lastAttitude = SystemClock.elapsedRealtime();
                 Log.i(TAG, "ATT " + (short) Duml.u16(p, 0) + " " + (short) Duml.u16(p, 2) + " " + (short) Duml.u16(p, 4));
             }
+            // Id 57 byte 4: bit 0x10 flicks on for one trigger press (0x20 seems to be a double press).
+            if (f.set == Duml.SET_GIMBAL && f.id == 0x57 && p.length >= 5) {
+                int now = p[4] & 0xFF;
+                if ((now & 0x10) != 0 && (buttons & 0x10) == 0 && trigger != null) {
+                    Log.i(TAG, "Trigger");
+                    trigger.run();
+                }
+                buttons = now;
+            }
+            // Possible button message; changes to the streamed id 57 are logged further down.
+            if (f.set == Duml.SET_GIMBAL && f.id == 0x50) {
+                Log.i(TAG, String.format(Locale.ROOT, "BTN id %02x from %02x: %s", f.id, f.sender, Duml.hex(p)));
+            }
             boolean reply = (f.type & 0x80) != 0;
             int key = f.sender << 24 | f.set << 8 | f.id;
             if (reply || seenKinds.add(key)) {
@@ -233,7 +268,7 @@ final class Gimbal implements GimbalLink.Listener {
             // Short messages that change are likely buttons or modes; log them for decoding.
             String hex = Duml.hex(p);
             String before = lastPayload.put(f.set << 8 | f.id, hex);
-            if ((before == null || (p.length <= 4 && !hex.equals(before))) && logged++ < 2000) {
+            if ((before == null || (p.length <= 8 && !hex.equals(before))) && logged++ < 2000) {
                 Log.i(TAG, String.format(Locale.ROOT, "RX set %02x id %02x: %s", f.set, f.id, hex));
             }
         });
