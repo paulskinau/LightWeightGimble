@@ -1,2 +1,46 @@
 # LightWeightGimble
-A light weight gimble app  for Android
+A light weight camera app for Android, made for the DJI Osmo Mobile SE (advertises as `OMSE-...`).
+Plain Java, no third-party libraries.
+
+## Features
+- Portrait (blurred background) photos with the rear camera, where the phone offers it; saved at
+  preview resolution (1080x1920)
+- Photo, video (up to what the camera reports: 720p30, 1080p30/60, 4K30) and timelapse
+- Front/rear camera, pinch zoom, tap to focus, light, grid
+- Connects to the gimbal by itself and shows its battery
+- On-screen joystick with three speeds, recenter, face tracking
+- Handle buttons: shutter takes a photo or starts/stops recording, switch flips
+  camera, zoom slider zooms, trigger toggles face tracking
+- Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
+- Settings > Button guide: a drawing of the handle and what each button does
+
+Follow / tilt-lock / FPV / SpinShot modes are switched with the gimbal's own M
+button (per the DJI manual); the app has no control for them.
+
+## Build and install
+Needs JDK 17+ and the Android SDK (platform 36, build-tools 36). Enable USB debugging on the phone, then:
+
+    ./gradlew testDebugUnitTest assembleRelease
+    adb install -r app/build/outputs/apk/release/app-release.apk
+    adb logcat -s Gimbal
+
+The release build is signed with the debug key; it is for testing only.
+
+## Protocol status on the Osmo Mobile SE
+- Confirmed: connect, framing and checksums, battery (set 05 id 06), attitude push (set 04 id 05).
+- The on-screen controls drive the gimbal (confirmed by hand on 2026-12-27).
+- Checked on the gimbal: pan and tilt directions are right with Invert off,
+  recenter works, and recording continues while panning. Face tracking follows
+  left and right with the front camera in portrait.
+- Handle keys need the gimbal paired with the phone (the app asks). Shutter is
+  volume up, switch is scan code 241, zoom is 418/419. The trigger arrives as
+  bit 0x10 in byte 4 of set 04 id 57.
+- With the motors inactive (no phone mounted), commands are ignored, although
+  the angle command (set 04 id 14, type 0x40) still answers 00 (success).
+- A PC paired with the gimbal takes its connection; remove it there first.
+
+## Protocol background
+DUML over BLE: service `FFF0`, notify `FFF4`, write `FFF5`. Based on
+[om-research](https://github.com/alkersan/om-research) and
+[osmo-control](https://github.com/jivanandham/osmo-control), which were tested on Osmo Mobile 2-4.
+Messages from the gimbal are logged under the `Gimbal` tag, for working out its buttons and modes.
