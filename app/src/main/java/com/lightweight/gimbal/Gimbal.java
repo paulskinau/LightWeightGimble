@@ -109,6 +109,15 @@ final class Gimbal implements GimbalLink.Listener {
         return !moving && recenterAsked == 0 && attitudeAt - stillAt >= 300;
     }
 
+    /** Turns to this many degrees right of straight ahead, keeping the tilt. */
+    void pan(double degrees, int ms) {
+        move(0, 0);
+        recenterAsked = 0;
+        if (!ready) return;
+        stillAt = SystemClock.elapsedRealtime() + ms;
+        link.send(frame(Duml.ID_ANGLE, Duml.pan((int) Math.round(degrees * 10), ms / 100)));
+    }
+
     /** Takes effect on the next attitude report: the right command depends on a fresh angle. */
     void recenter() {
         if (!ready) return;

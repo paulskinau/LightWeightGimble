@@ -25,6 +25,10 @@ public class DumlTest {
         assertEquals(minus, Duml.hex(Duml.recenter(-1311)));
     }
 
+    @Test public void panLeavesTheTiltAlone() {
+        assertEquals("50 fb 00 00 00 00 0d 0a", Duml.hex(Duml.pan(-1200, 10)));
+    }
+
     @Test public void movePayloadIsLittleEndianAndSigned() {
         assertEquals("9c ff 00 00 c8 00 80 03", Duml.hex(Duml.speed(-100, 200, 3)));
     }

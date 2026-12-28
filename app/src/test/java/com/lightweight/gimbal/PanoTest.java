@@ -33,11 +33,14 @@ public class PanoTest {
         return out;
     }
 
+    /** A full turn, more than one position of this gimbal gives, to test the joins. */
+    private static final double[] ROUND = { -150, -100, -50, 0, 50, 100, 150 };
+
     /** Frames really taken at the planned angles, but labelled with angles that are off by a bit. */
     private static List<Pano.Frame> frames(double pitch, double error) {
         List<Pano.Frame> out = new ArrayList<>();
         int i = 0;
-        for (double pan : Panorama.plan(80)) {
+        for (double pan : ROUND) {
             double focal = 150 / Math.tan(Math.toRadians(40));
             double off = Math.toRadians(i++ % 2 == 0 ? error : -error);
             out.add(new Pano.Frame(picture(300, 400, focal, Math.toRadians(pan), pitch), 300, 400, focal,
@@ -59,11 +62,11 @@ public class PanoTest {
     }
 
     @Test
-    public void planFitsTheGimbalAndLeavesNoGap() {
+    public void planStaysWithinTheGimbalAndOverlaps() {
         for (double view : new double[] { 45, 55, 80, 100 }) {
             double[] p = Panorama.plan(view);
-            assertTrue(p[p.length - 1] - p[0] <= 320 + 1e-9);
-            assertTrue("round the back " + view, 360 - (p[p.length - 1] - p[0]) < view - 4);
+            assertTrue(p[0] >= -120 && p[p.length - 1] <= 120);
+            assertEquals(Math.min(240, 360 - view + Math.max(15, view / 4)), p[p.length - 1] - p[0], 1e-9);
             assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
         }
     }
@@ -84,7 +87,7 @@ public class PanoTest {
         double before = meanError(Pano.compose(frames, 6144));
         Pano.refine(frames);
         // The whole picture may end up turned by the first frame's own error, so allow for that.
-        double turned = frames.get(0).yaw - Math.toRadians(Panorama.plan(80)[0]);
+        double turned = frames.get(0).yaw - Math.toRadians(ROUND[0]);
         for (Pano.Frame f : frames) f.yaw -= turned;
         double after = meanError(Pano.compose(frames, 6144));
         assertTrue(before + " then " + after, after < 6 && after < before / 2);

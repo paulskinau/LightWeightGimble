@@ -555,8 +555,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private final Panorama.Host panoHost = new Panorama.Host() {
         @Override public double[] angles() { return gimbal.angles(); }
-        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
-        @Override public void recenter() { gimbal.recenter(); }
+        @Override public void pan(double degrees, int ms) { gimbal.pan(degrees, ms); }
         @Override public void shoot(Consumer<byte[]> result) { camera.grab(result); }
 
         @Override

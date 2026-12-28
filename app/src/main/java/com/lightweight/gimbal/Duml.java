@@ -74,6 +74,15 @@ final class Duml {
         return move(0, 0, level, 0x05, 10);
     }
 
+    /**
+     * Turns to an angle from straight ahead, leaving the tilt alone (and so free of the 180 degree
+     * trouble above). Reaches further than speed commands, which stop at about 95 degrees.
+     *
+     * @param yaw in 0.1 deg
+     * @param time in 0.1 s
+     */
+    static byte[] pan(int yaw, int time) { return move(yaw, 0, 0, 0x0D, time); }
+
     /** Reassembles frames from notifications, which may split or join them. */
     static final class Parser {
         interface Sink { void frame(Duml f); }
