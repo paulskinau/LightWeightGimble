@@ -89,9 +89,10 @@ public final class ViewActivity extends Activity {
         player.setVideoURI(uri);
         player.setOnPreparedListener(mp -> {
             int duration = mp.getDuration();
+            boolean first = !save.isEnabled() && end.getProgress() == 0;
             start.setMax(duration);
             end.setMax(duration);
-            end.setProgress(duration);
+            if (first) end.setProgress(duration); // not on coming back, which would lose the choice
             label();
             player.seekTo(1); // show the first frame instead of black
         });

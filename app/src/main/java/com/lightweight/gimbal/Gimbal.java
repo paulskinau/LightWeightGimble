@@ -36,7 +36,7 @@ final class Gimbal implements GimbalLink.Listener {
     private final Map<Integer, String> lastPayload = new HashMap<>();
     private final Set<String> heard = new HashSet<>();
     private final Set<Integer> seenKinds = new HashSet<>();
-    private long lastAttitude, attitudeAt, recenterAsked;   // recenterAsked is 0 unless waiting
+    private long lastAttitude, attitudeAt, recenterAsked, stillAt;   // recenterAsked is 0 unless waiting
     // Signs match move(): turning right and tilting up count upwards.
     private final Angle pan = new Angle(), tilt = new Angle();
     private BluetoothLeScanner scanner;
@@ -89,6 +89,7 @@ final class Gimbal implements GimbalLink.Listener {
             drive.run();
         } else if (!want && moving) {
             moving = false;
+            stillAt = SystemClock.elapsedRealtime();
             main.removeCallbacks(drive);
             link.sendStop(frame(Duml.ID_SPEED, Duml.speed(0, 0, 1)));
         }
@@ -103,8 +104,14 @@ final class Gimbal implements GimbalLink.Listener {
         return new double[] { pan.degrees, tilt.degrees, attitudeAt };
     }
 
+    /** True if the latest angle report was made with the gimbal at rest. */
+    boolean settled() {
+        return !moving && recenterAsked == 0 && attitudeAt - stillAt >= 300;
+    }
+
     /** Takes effect on the next attitude report: the right command depends on a fresh angle. */
     void recenter() {
+        if (!ready) return;
         move(0, 0);
         recenterAsked = SystemClock.elapsedRealtime();
     }
@@ -266,7 +273,10 @@ final class Gimbal implements GimbalLink.Listener {
                 attitudeAt = SystemClock.elapsedRealtime();
                 // Not a report from just as the movement was stopping.
                 if (recenterAsked != 0 && attitudeAt - recenterAsked >= 300) {
+                    boolean late = attitudeAt - recenterAsked > 3000; // never move out of the blue
                     recenterAsked = 0;
+                    if (late) return;
+                    stillAt = attitudeAt + 1000;                      // the move takes a second
                     link.send(frame(Duml.ID_ANGLE, Duml.recenter((short) Duml.u16(p, 0))));
                 }
             }

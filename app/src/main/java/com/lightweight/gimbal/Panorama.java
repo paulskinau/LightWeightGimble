@@ -155,7 +155,7 @@ final class Panorama {
                         return;
                     }
                     if (!stuck && (off > CLOSE || Math.abs(tilt - at[1]) > CLOSE) && tries++ < 3) seek();
-                    else shoot(at[0] - centre, at[1]);
+                    else shoot(at[0] - centre, Angle.level(at[1]));
                 }
             } else if (passed > 10_000) {
                 end(null, "The camera did not answer");

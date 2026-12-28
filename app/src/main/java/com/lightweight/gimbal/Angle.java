@@ -13,5 +13,11 @@ final class Angle {
 
     void reset() { last = Double.NaN; }
 
+    /** Degrees above level for a gimbal tilt, which can read either 0 or 180 when level. */
+    static double level(double tilt) {
+        double d = wrap(tilt);
+        return Math.abs(d) > 90 ? wrap(d - 180) : d;
+    }
+
     static double wrap(double d) { return d - 360 * Math.floor((d + 180) / 360); }
 }

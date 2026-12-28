@@ -5,6 +5,13 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 public class MotionTest {
+    @Test public void tiltIsMeasuredFromWhicheverLevelIsNearer() {
+        org.junit.Assert.assertEquals(10, Angle.level(10), 1e-9);
+        org.junit.Assert.assertEquals(10.7, Angle.level(-169.3), 1e-9);
+        org.junit.Assert.assertEquals(-20, Angle.level(160), 1e-9);
+        org.junit.Assert.assertEquals(-20, Angle.level(520), 1e-9);
+    }
+
     @Test
     public void angleKeepsGoingPastTheWrap() {
         Angle a = new Angle();

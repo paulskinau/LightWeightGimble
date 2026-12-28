@@ -230,6 +230,7 @@ final class Camera {
 
     void close() {
         generation++;
+        grabber = null;
         if (recording) stopRecording();
         if (device != null) device.close();
         if (reader != null) reader.close();
@@ -386,6 +387,7 @@ final class Camera {
 
     void photo() {
         if (session == null || recording) return;
+        grabber = null; // left over from a 360 still that never arrived
         try {
             CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());

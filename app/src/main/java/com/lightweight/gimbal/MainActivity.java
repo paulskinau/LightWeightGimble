@@ -65,7 +65,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private LinearLayout motionRow;
     private Motion motion;
     private Panorama panorama;
-    private boolean stitching, wideBefore;
+    private boolean stitching, wideBefore, frontBefore;
     private int panoTurn;
     private double panoFocal;
     private double[] motionStart, motionEnd;
@@ -358,7 +358,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         modeButton.setText(MODES[mode]);
         styleShutter();
         if (mode == PANO) enterPano();
-        else if (leavingPano) lens(wideBefore);
+        else if (leavingPano) lens(frontBefore, wideBefore);
         boolean portrait = mode == PORTRAIT;
         if (camera.portrait == portrait) return;
         camera.portrait = portrait;
@@ -377,6 +377,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void recenter() {
         motion.cancel("Motion timelapse stopped");
         panorama.cancel("360 photo stopped");
+        setTracking(false); // it would steer straight off again
         gimbal.recenter();
     }
 
@@ -386,14 +387,15 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void enterPano() {
         setTracking(false);
         wideBefore = camera.wide;
+        frontBefore = camera.front;
         if (camera.front) message("360 uses the rear camera");
-        lens(camera.wideId() != null);
+        lens(false, camera.wideId() != null);
     }
 
-    /** Puts the rear camera on the given lens, unzoomed. */
-    private void lens(boolean wide) {
-        if (!camera.front && camera.wide == wide && camera.zoom == 1) return;
-        camera.front = false;
+    /** Switches to the given camera and lens, unzoomed. */
+    private void lens(boolean front, boolean wide) {
+        if (camera.front == front && camera.wide == wide && camera.zoom == 1) return;
+        camera.front = front;
         camera.wide = wide;
         camera.zoom = 1;
         mark(wideButton, wide);
@@ -414,6 +416,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         } else if (view > 0) {
             setTracking(false);
             gimbal.move(0, 0);
+            if (!gimbal.settled()) {
+                message("Hold still a second, then press again");
+                return;
+            }
             panoTurn = camera.turn();
             panoFocal = camera.focalPixels();
             camera.locked = true;
@@ -456,6 +462,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         double[] at = gimbal.angles();
         if (at == null) {
             message("Connect the gimbal first");
+            return;
+        }
+        if (!gimbal.settled()) {
+            message("Hold still a second, then tap again");
             return;
         }
         if (start) motionStart = at;
@@ -678,7 +688,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void setTracking(boolean on) {
-        if (on && panorama.running()) return;
+        if (on && (panorama.running() || motion.running())) return;
         tracking = on;
         mark(trackButton, on);
         if (!on) {

@@ -106,7 +106,7 @@ final class Motion {
                 if (fresh && Math.abs(from[0] - at[0]) < ARRIVED && Math.abs(from[1] - at[1]) < ARRIVED) {
                     send(0, 0);
                     enter(State.SETTLE);
-                } else if (passed > 30_000) {
+                } else if (passed > 60_000) {
                     end("Could not reach the start point. Is the gimbal awake?");
                     return;
                 } else {
