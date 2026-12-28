@@ -38,6 +38,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Camera2 preview, photos and video. Call everything from the main thread. */
@@ -527,18 +528,27 @@ final class Camera {
      * Stitches and saves a 360 photo in the background.
      *
      * @param turn and focal as they were when the pictures were taken
-     * @param finished run on the main thread, whether or not it worked
+     * @param stop set to give up; nothing is then saved
+     * @param finished told on the main thread whether the photo was saved
      */
-    void savePanorama(List<Panorama.Shot> shots, int turn, double focal, Runnable finished) {
+    void savePanorama(List<Panorama.Shot> shots, int turn, double focal, AtomicBoolean stop,
+            Consumer<Boolean> finished) {
         Location where = meta.location();
         io.post(() -> {
             Uri uri = null;
+            boolean saved = false;
             try {
                 List<Pano.Frame> frames = new ArrayList<>();
-                for (Panorama.Shot s : shots) frames.add(frame(s, turn, focal));
+                for (Panorama.Shot s : shots) {
+                    check(stop);
+                    frames.add(frame(s, turn, focal));
+                }
+                check(stop);
                 Pano.refine(frames);
+                check(stop);
                 Pano.Result r = Pano.compose(frames, WIDEST);
                 frames.clear();
+                check(stop);
                 Bitmap bitmap = Bitmap.createBitmap(r.pixels, r.width, r.height, Bitmap.Config.ARGB_8888);
                 r.pixels = null;
                 ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
@@ -548,15 +558,20 @@ final class Camera {
                     out.write(Pano.tag(jpeg.toByteArray(), r));
                 }
                 meta.photo(uri, null, where, false, 1, r.width, r.height);
+                check(stop);
                 publish(uri);
-                main.post(() -> listener.message("360 photo saved"));
+                saved = true;
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 if (uri != null) context.getContentResolver().delete(uri, null, null);
                 Log.e("Gimbal", "360 photo not saved", e);
-                main.post(() -> listener.message("360 photo not saved"));
             }
-            main.post(finished);
+            boolean worked = saved;
+            main.post(() -> finished.accept(worked));
         });
+    }
+
+    private static void check(AtomicBoolean stop) {
+        if (stop.get()) throw new IllegalStateException("Stopped");
     }
 
     private static Pano.Frame frame(Panorama.Shot s, int turn, double focal) throws IOException {

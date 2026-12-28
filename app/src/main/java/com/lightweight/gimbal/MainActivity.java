@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
+import android.media.ToneGenerator;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,6 +34,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -51,6 +53,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private static final String[] MOTION_LENGTHS = { "30 sec", "1 min", "5 min", "10 min", "30 min" };
     private static final int[] SPEEDS = { 15, 30, 60 };
     private static final String[] SPEED_NAMES = { "Slow", "Medium", "Fast" };
+    private static final int COUNTDOWN = 5;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<View> turning = new ArrayList<>();
@@ -65,7 +68,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private LinearLayout motionRow;
     private Motion motion;
     private Panorama panorama;
-    private boolean stitching, wideBefore, frontBefore;
+    private boolean wideBefore, frontBefore;
+    private PanoCard panoCard;
+    private int countdown;                 // seconds still to go, 0 when not counting down
+    private int panoTaken, panoShots;
+    private long panoStarted, stitchStarted, panoPressed;
+    private double panoProgress;
+    private AtomicBoolean stitching;       // the stop flag of the stitching under way, or null
     private int panoTurn;
     private double panoFocal;
     private double[] motionStart, motionEnd;
@@ -184,7 +193,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             mark((TextView) v, camera.torch);
         });
         chip(top, "Gallery", v -> {
-            panorama.cancel("360 photo stopped");
+            cancelCapture("360 photo stopped");
             if (camera.recording) {
                 message("Stop recording first");
                 return;
@@ -259,7 +268,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         modeButton = action(row, MODES[mode], v -> {
-            if (camera.recording) return;
+            if (camera.recording || stitching != null) return; // stitching owns the red button
             setMode((mode + 1) % MODES.length);
         });
         recenterButton = action(row, "Recenter", v -> recenter());
@@ -270,6 +279,16 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         action(row, "Settings", v -> settings());
         bottom.addView(row);
         root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        panoCard = new PanoCard(this);
+        panoCard.setOnClickListener(v -> {
+            if (!panoBusy()) panoCard.hide();
+        });
+        // Everything but the row with the red button, which must stay in reach to stop.
+        FrameLayout.LayoutParams whole = new FrameLayout.LayoutParams(-1, -1);
+        whole.bottomMargin = dp(100);
+        root.addView(panoCard, whole);
+        turning.add(panoCard.words);
 
         setContentView(root);
         showControls();
@@ -315,8 +334,9 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void styleShutter() {
         GradientDrawable d = new GradientDrawable();
         d.setStroke(dp(4), Color.WHITE);
-        d.setColor(mode == PHOTO || mode == PORTRAIT || mode == PANO ? Color.WHITE : 0xFFE53935);
-        d.setCornerRadius(camera.recording ? dp(14) : dp(36));
+        d.setColor(mode == PHOTO || mode == PORTRAIT ? Color.WHITE : 0xFFE53935);
+        // Square means "press to stop".
+        d.setCornerRadius(camera.recording || panoBusy() ? dp(14) : dp(36));
         shutter.setBackground(d);
     }
 
@@ -336,7 +356,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         // The gimbal's idea of straight ahead may differ after reconnecting.
         if (!gimbal.ready) {
             motion.cancel("Lost the gimbal");
-            panorama.cancel("Lost the gimbal");
+            cancelCapture("Lost the gimbal");
             clearPoints();
         }
         status.setText(gimbal.ready
@@ -349,8 +369,9 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void setMode(int next) {
         motion.cancel("Motion timelapse stopped");
-        panorama.cancel("360 photo stopped");
+        cancelCapture("360 photo stopped");
         boolean leavingPano = mode == PANO && next != PANO;
+        if (leavingPano && !panoBusy()) panoCard.hide();
         // Skip portrait on phones that do not offer it.
         if (next == PORTRAIT && camera.portraitId() == null) next = VIDEO;
         mode = next;
@@ -376,7 +397,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void recenter() {
         motion.cancel("Motion timelapse stopped");
-        panorama.cancel("360 photo stopped");
+        cancelCapture("360 photo stopped");
         setTracking(false); // it would steer straight off again
         gimbal.recenter();
     }
@@ -405,28 +426,132 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         openCamera();
     }
 
+    private boolean panoBusy() { return countdown != 0 || panorama != null && panorama.running() || stitching != null; }
+
+    /** The red button: starts a countdown, or stops whatever stage the 360 photo has reached. */
     private void panoShutter() {
-        double view = camera.viewAcross();
-        if (panorama.running()) {
-            panorama.cancel("360 photo stopped");
-        } else if (stitching) {
-            message("Still stitching the last one");
+        // One press of a handle button must not both start and stop.
+        long now = SystemClock.elapsedRealtime();
+        if (now - panoPressed < 600) return;
+        panoPressed = now;
+        if (countdown > 0 || panorama.running()) {
+            cancelCapture("360 photo stopped");
+        } else if (stitching != null) {
+            if (stitching.get()) return;
+            stitching.set(true);
+            main.removeCallbacks(panoTick);
+            panoCard.beep(ToneGenerator.TONE_PROP_NACK);
+            panoCard.show(PanoCard.OFF, "STOPPING", "\u25a0", "Will not be saved", -1);
         } else if (gimbal.angles() == null) {
             message("Connect the gimbal first");
-        } else if (view > 0) {
+        } else {
             setTracking(false);
-            gimbal.move(0, 0);
-            if (!gimbal.settled()) {
-                message("Hold still a second, then press again");
-                return;
-            }
-            panoTurn = camera.turn();
-            panoFocal = camera.focalPixels();
-            camera.locked = true;
-            camera.apply();
-            panorama.start(view);
+            countdown = COUNTDOWN;
+            styleShutter();
+            countDown.run();
         }
     }
+
+    private final Runnable countDown = new Runnable() {
+        @Override
+        public void run() {
+            panoCard.beep(ToneGenerator.TONE_PROP_BEEP);
+            panoCard.show(PanoCard.WAIT, "GET CLEAR", String.valueOf(countdown), "Red button stops", -1);
+            // countdown stays above 0 through its last second, so that the button still stops it.
+            if (countdown > 1) {
+                countdown--;
+                main.postDelayed(this, 1000);
+            } else {
+                main.postDelayed(startPano, 1000);
+            }
+        }
+    };
+
+    /** Keeps the time left on the card up to date. */
+    private final Runnable panoTick = new Runnable() {
+        @Override
+        public void run() {
+            long now = SystemClock.elapsedRealtime();
+            long stitch = prefs.getLong("panoStitchMs", PanoTime.STITCH_MS);
+            long spent = now - panoStarted, left;
+            String heading, step;
+            int colour;
+            if (panorama.running()) {
+                left = PanoTime.capturing(prefs.getLong("panoCaptureMs", PanoTime.CAPTURE_MS),
+                        stitch, spent, panoTaken, panoShots);
+                heading = "TAKING 360";
+                step = "picture " + Math.min(panoTaken + 1, panoShots) + " of " + panoShots;
+                colour = PanoCard.BUSY;
+            } else if (stitching != null) {
+                left = stitch - (now - stitchStarted);
+                heading = "STITCHING";
+                step = "keep the app open";
+                colour = PanoCard.STITCH;
+            } else {
+                return;
+            }
+            // The bar never goes backwards, even when the estimate was short.
+            panoProgress = Math.max(panoProgress, Math.min(0.99, (double) spent / (spent + Math.max(1000, left))));
+            long s = PanoTime.seconds(left);
+            panoCard.show(colour, heading, s == 0 ? "\u2026" : String.valueOf(s),
+                    (s == 0 ? "Nearly done" : "seconds left") + "\n" + step, panoProgress);
+            main.postDelayed(this, 250);
+        }
+    };
+
+    private final Runnable startPano = () -> {
+        countdown = 0;
+        double view = camera.viewAcross();
+        if (gimbal.angles() == null || view <= 0) {
+            panoEnded("FAILED", view <= 0 ? "The camera is not ready" : "Lost the gimbal");
+            return;
+        }
+        gimbal.move(0, 0);
+        if (!gimbal.settled()) {
+            panoEnded("FAILED", "Gimbal still moving. Try again");
+            return;
+        }
+        panoTurn = camera.turn();
+        panoFocal = camera.focalPixels();
+        camera.locked = true;
+        camera.apply();
+        panoStarted = SystemClock.elapsedRealtime();
+        panoTaken = 0;
+        panoProgress = 0;
+        panoCard.beep(ToneGenerator.TONE_PROP_BEEP2);
+        panorama.start(view);
+        panoTick.run();
+        styleShutter();
+    };
+
+    /** Stops the countdown or the picture taking; stitching carries on. */
+    private void cancelCapture(String why) {
+        if (countdown != 0) {
+            countdown = 0;
+            main.removeCallbacks(countDown);
+            main.removeCallbacks(startPano);
+            boolean asked = why.endsWith("stopped");
+            panoEnded(asked ? "STOPPED" : "FAILED", asked ? "Nothing was saved" : why);
+        } else if (panorama != null) {
+            panorama.cancel(why);
+        }
+    }
+
+    /** Shows how it turned out. Anything but a plain stop stays up until tapped. */
+    private void panoEnded(String heading, String text) {
+        main.removeCallbacks(panoTick);
+        main.removeCallbacks(hideCard);
+        boolean saved = heading.equals("SAVED"), stopped = heading.equals("STOPPED");
+        panoCard.beep(saved ? ToneGenerator.TONE_PROP_ACK : ToneGenerator.TONE_PROP_NACK);
+        panoCard.show(saved ? PanoCard.DONE : stopped ? PanoCard.OFF : PanoCard.BUSY, heading,
+                saved ? "\u2713" : stopped ? "\u25a0" : "\u2715", text, -1);
+        if (stopped) main.postDelayed(hideCard, 3000);
+        styleShutter();
+    }
+
+    private final Runnable hideCard = () -> {
+        if (!panoBusy()) panoCard.hide();
+    };
 
     private final Panorama.Host panoHost = new Panorama.Host() {
         @Override public double[] angles() { return gimbal.angles(); }
@@ -436,22 +561,37 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
         @Override
         public void progress(int shot, int of) {
-            clock.setTextColor(Color.WHITE);
-            clock.setText("360 " + shot + "/" + of);
+            panoTaken = shot;
+            panoShots = of;
+            if (shot > 0) panoCard.beep(ToneGenerator.TONE_PROP_PROMPT);
         }
 
         @Override
         public void done(List<Panorama.Shot> shots, String text) {
             camera.locked = false;
             camera.apply();
-            message(text);
-            stitching = shots != null;
-            clock.setText(stitching ? "Stitching" : "");
-            if (!stitching) return;
-            camera.savePanorama(shots, panoTurn, panoFocal, () -> {
-                stitching = false;
-                if ("Stitching".contentEquals(clock.getText())) clock.setText("");
+            if (shots == null) {
+                boolean stopped = text.endsWith("stopped");
+                panoEnded(stopped ? "STOPPED" : "FAILED", stopped ? "Nothing was saved" : text);
+                return;
+            }
+            stitchStarted = SystemClock.elapsedRealtime();
+            prefs.edit().putLong("panoCaptureMs", stitchStarted - panoStarted).apply();
+            AtomicBoolean stop = new AtomicBoolean();
+            stitching = stop;
+            camera.savePanorama(shots, panoTurn, panoFocal, stop, saved -> {
+                stitching = null;
+                if (saved) {
+                    prefs.edit().putLong("panoStitchMs", SystemClock.elapsedRealtime() - stitchStarted).apply();
+                    panoEnded("SAVED", "360 photo is in the Gallery");
+                } else if (stop.get()) {
+                    panoEnded("STOPPED", "Nothing was saved");
+                } else {
+                    panoEnded("FAILED", "Could not stitch the pictures");
+                }
             });
+            panoTick.run();
+            styleShutter();
         }
     };
 
@@ -604,7 +744,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     /** Switches the ultra-wide lens on or off. Only this button does; zooming never changes lens. */
     private void toggleWide() {
-        if (camera.recording || panorama.running() || !preview.isAvailable()) return;
+        if (camera.recording || countdown != 0 || panorama.running() || !preview.isAvailable()) return;
         if (camera.front || camera.portrait) {
             message("Wide uses the rear camera, outside portrait mode");
             return;
@@ -688,7 +828,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void setTracking(boolean on) {
-        if (on && (panorama.running() || motion.running())) return;
+        if (on && (countdown != 0 || panorama.running() || motion.running())) return;
         tracking = on;
         mark(trackButton, on);
         if (!on) {
@@ -794,7 +934,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     @Override
     protected void onPause() {
         orientation.disable();
-        panorama.cancel("360 photo stopped"); // while the gimbal can still be told to stop
+        cancelCapture("360 photo stopped"); // while the gimbal can still be told to stop
         setTracking(false);
         gimbal.stop();
         camera.close();
@@ -808,6 +948,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     protected void onDestroy() {
         gimbal.close();
         main.removeCallbacksAndMessages(null);
+        panoCard.release();
         super.onDestroy();
     }
 
