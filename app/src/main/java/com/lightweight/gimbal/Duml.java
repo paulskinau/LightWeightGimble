@@ -60,6 +60,17 @@ final class Duml {
             (byte) pitch, (byte) (pitch >> 8), (byte) mode, (byte) time };
     }
 
+    /**
+     * Turns and tilts this much further than it is now, in 0.1 deg, right and up. Unlike an
+     * angle to go to, it has no trouble where level reads 180 degrees, and unlike a speed it
+     * still works panned far round.
+     *
+     * @param time in 0.1 s
+     */
+    static byte[] nudge(int right, int up, int time) {
+        return move(right, 0, -up, 0x04 | (right == 0 ? 0x02 : 0) | (up == 0 ? 0x08 : 0), time);
+    }
+
     static byte[] speed(int yaw, int pitch, int time) { return move(yaw, 0, pitch, 0x80, time); }
 
     /**

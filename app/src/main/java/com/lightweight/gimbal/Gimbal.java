@@ -28,10 +28,12 @@ final class Gimbal implements GimbalLink.Listener {
     private static final int DJI_COMPANY = 0x08AA;
     private static final int SEND_MS = 100, HOLD = 3;   // 10 Hz, each command lasts 0.3 s
     // Speed commands stop at 95 degrees of pan, and beyond it the gimbal ignores them altogether,
-    // tilt included. Angle commands reach further (measured 2026-12-28).
-    private static final double SPEEDS_REACH = 93, PAN_REACH = 123, UP_REACH = 40, DOWN_REACH = 45;
-    /** Where angle commands are steering to, as {pan, up}, or null while speed commands will do. */
-    private double[] aim;
+    // tilt included. "Move this much further" commands still work there (measured 2026-12-28).
+    private static final double SPEEDS_REACH = 93;
+    // Such moves carry out in full, a little faster than the same speed asked as a speed.
+    private static final double NUDGE_SHARE = 0.75;
+    /** Movement asked for and not yet sent as such a command, {pan, up} in 0.1 deg. */
+    private final double[] owed = new double[2];
 
     private final Context context;
     private Handler main;   // not final: the Runnable fields below refer to them
@@ -89,7 +91,7 @@ final class Gimbal implements GimbalLink.Listener {
         pitch = Math.round(pitchDeg * 10);
         boolean want = yaw != 0 || pitch != 0;
         if (want) recenterAsked = 0; // steering takes over
-        if (!want) aim = null;
+        if (!want) owed[0] = owed[1] = 0;
         if (want && !moving) {
             moving = true;
             drive.run();
@@ -101,37 +103,20 @@ final class Gimbal implements GimbalLink.Listener {
         }
     }
 
-    /**
-     * The next target when steering by angle: {pan, up} moved on at these degrees per second,
-     * within the gimbal's reach.
-     *
-     * @param now the tilt field of the latest attitude report. Where level reads 180 degrees an
-     *            angle command cannot cross it, so the target stays on the reading's side.
-     */
-    static double[] step(double[] from, double panRate, double upRate, double seconds, int now) {
-        double pan = Math.max(-PAN_REACH, Math.min(PAN_REACH, from[0] + panRate * seconds));
-        double up = Math.max(-DOWN_REACH, Math.min(UP_REACH, from[1] + upRate * seconds));
-        if (Math.abs(now) > 900) up = now > 0 ? Math.max(0.5, up) : Math.min(-0.5, up);
-        return new double[] { pan, up };
-    }
-
     /** Sends one command's worth of the movement asked for. */
     private void steer() {
-        // By angle once out where speed commands stop, until back well inside.
-        if (aim == null && Math.abs(pan.degrees) >= SPEEDS_REACH) {
-            aim = new double[] { pan.degrees, Angle.level(tilt.degrees) };
-        } else if (aim != null && Math.abs(aim[0]) < SPEEDS_REACH - 3) {
-            aim = null;
-        }
-        if (aim == null) {
+        if (Math.abs(pan.degrees) < SPEEDS_REACH) {
             link.sendSpeed(frame(Duml.ID_SPEED, Duml.speed(yaw, pitch, HOLD)));
             return;
         }
-        aim = step(aim, yaw / 10.0, pitch / 10.0, SEND_MS / 1000.0, rawTilt);
-        int to = (int) Math.round(aim[0] * 10);
-        // Panning alone leaves the tilt out of it, and so clear of the 180 degree trouble.
-        link.sendSpeed(frame(Duml.ID_ANGLE, pitch == 0 ? Duml.pan(to, HOLD - 1)
-                : Duml.aim(to, (int) Math.round(aim[1] * 10), rawTilt, HOLD - 1)));
+        // Slow movement is less than a tenth of a degree a time, so it is saved up.
+        owed[0] += yaw * (SEND_MS / 1000.0) * NUDGE_SHARE;
+        owed[1] += pitch * (SEND_MS / 1000.0) * NUDGE_SHARE;
+        int right = (int) owed[0], up = (int) owed[1];
+        if (right == 0 && up == 0) return;
+        owed[0] -= right;
+        owed[1] -= up;
+        link.sendSpeed(frame(Duml.ID_ANGLE, Duml.nudge(right, up, SEND_MS / 100)));
     }
 
     /**

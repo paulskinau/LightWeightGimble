@@ -54,4 +54,12 @@ public class DumlTest {
         assertArrayEquals(new byte[] {80, 0}, out.get(1).payload);
         assertEquals(bad.length, p.badBytes);
     }
+
+    @Test
+    public void nudgesMoveOnlyTheAxesAsked() {
+        // yaw, roll, tilt (positive is down), mode, time
+        org.junit.Assert.assertArrayEquals(new byte[] { 50, 0, 0, 0, -100, -1, 0x04, 1 }, Duml.nudge(50, 100, 1));
+        org.junit.Assert.assertEquals(0x0C, Duml.nudge(50, 0, 1)[6]);
+        org.junit.Assert.assertEquals(0x06, Duml.nudge(0, -5, 1)[6]);
+    }
 }
