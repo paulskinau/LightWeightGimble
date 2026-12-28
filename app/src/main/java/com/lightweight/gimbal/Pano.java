@@ -138,14 +138,15 @@ final class Pano {
     /**
      * A channel value under a colour correction. The correction eases off towards white, which
      * stays white: the cameras differ far more in the shadows than in a bright sky, and simply
-     * multiplying would burn the sky out and tint it. A picture that is only darkened burns
-     * nothing out, so has its correction in full.
+     * multiplying would burn the sky out and tint it. Darkening that all three channels share
+     * burns nothing out, so is applied in full; white then stays neutral.
      *
-     * @param lifts whether the correction brightens any channel of this picture
+     * @param shared the darkening common to the three channels: their largest gain, at most 1
      */
-    static double toned(double v, double gain, boolean lifts) {
-        if (v <= KNEE || !lifts) return v * gain;
-        return KNEE * gain + (v - KNEE) * (255 - KNEE * gain) / (255 - KNEE);
+    static double toned(double v, double gain, double shared) {
+        double rest = gain / shared;
+        if (v <= KNEE) return v * gain;
+        return shared * (KNEE * rest + (v - KNEE) * (255 - KNEE * rest) / (255 - KNEE));
     }
 
     /**
@@ -304,12 +305,12 @@ final class Pano {
                     colours(small, Math.max(0, Math.min(small.width - 1, (us[k] + 0.5) / by - 0.5)),
                             Math.max(0, Math.min(small.height - 1, (vs[k] + 0.5) / by - 0.5)), smooth);
                     wide += w;
-                    boolean lifts = Math.max(f.gain[0], Math.max(f.gain[1], f.gain[2])) > 1;
-                    for (int c = 0; c < 3; c++) soft[c] += (float) (w * toned(smooth[c], f.gain[c], lifts));
+                    double all3 = Math.min(1, Math.max(f.gain[0], Math.max(f.gain[1], f.gain[2])));
+                    for (int c = 0; c < 3; c++) soft[c] += (float) (w * toned(smooth[c], f.gain[c], all3));
                     if (d == 0) continue;
                     colours(f, us[k], vs[k], here);
                     narrow += d;
-                    for (int c = 0; c < 3; c++) fine[c] += (float) (d * (toned(here[c], f.gain[c], lifts) - toned(smooth[c], f.gain[c], lifts)));
+                    for (int c = 0; c < 3; c++) fine[c] += (float) (d * (toned(here[c], f.gain[c], all3) - toned(smooth[c], f.gain[c], all3)));
                 }
                 int out = 0xFF000000;
                 for (int c = 0; c < 3; c++) {

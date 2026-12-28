@@ -140,15 +140,19 @@ public class PanoTest {
 
     @Test
     public void colourCorrectionEasesOffTowardsWhite() {
-        assertEquals(64, Pano.toned(40, 1.6, true), 1e-9);
+        assertEquals(64, Pano.toned(40, 1.6, 1), 1e-9);
         // White stays white, so a bright sky is neither burnt out nor tinted.
-        assertEquals(255, Pano.toned(255, 1.65, true), 1e-9);
-        assertEquals(255, Pano.toned(255, 0.9, true), 1e-9);
-        assertEquals(200, Pano.toned(200, 1, true), 1e-9);
-        // A picture that is only darkened is darkened all the way up.
-        assertEquals(100, Pano.toned(200, 0.5, false), 1e-9);
+        assertEquals(255, Pano.toned(255, 1.65, 1), 1e-9);
+        assertEquals(255, Pano.toned(255, 0.9, 1), 1e-9);
+        assertEquals(200, Pano.toned(200, 1, 1), 1e-9);
+        // Darkening all three channels share is applied all the way up, leaving white neutral.
+        assertEquals(100, Pano.toned(200, 0.5, 0.5), 1e-9);
+        assertEquals(255 * 0.9, Pano.toned(255, 0.6, 0.9), 1e-9);
+        assertEquals(255 * 0.9, Pano.toned(255, 0.9, 0.9), 1e-9);
+        // Pictures with nearly the same correction come out nearly the same.
+        assertEquals(Pano.toned(200, 0.6, 0.999), Pano.toned(200, 0.6, 1), 0.5);
         for (double gain : new double[] { 0.5, 1.65 }) {
-            for (int v = 1; v < 256; v++) assertTrue(Pano.toned(v, gain, true) > Pano.toned(v - 1, gain, true));
+            for (int v = 1; v < 256; v++) assertTrue(Pano.toned(v, gain, 1) > Pano.toned(v - 1, gain, 1));
         }
     }
 }
