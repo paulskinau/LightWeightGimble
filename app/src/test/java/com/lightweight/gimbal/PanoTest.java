@@ -137,4 +137,16 @@ public class PanoTest {
         assertArrayEquals(new byte[] { 1, 2, 3 }, java.util.Arrays.copyOfRange(out, 4 + length, out.length));
         assertTrue(new String(out, StandardCharsets.UTF_8).contains("FullPanoWidthPixels=\"4000\""));
     }
+
+    @Test
+    public void colourCorrectionEasesOffTowardsWhite() {
+        assertEquals(64, Pano.toned(40, 1.6), 1e-9);
+        // White stays white, so a bright sky is neither burnt out nor tinted.
+        assertEquals(255, Pano.toned(255, 1.65), 1e-9);
+        assertEquals(255, Pano.toned(255, 0.9), 1e-9);
+        assertEquals(200, Pano.toned(200, 1), 1e-9);
+        for (double gain : new double[] { 0.5, 1.65 }) {
+            for (int v = 1; v < 256; v++) assertTrue(Pano.toned(v, gain) > Pano.toned(v - 1, gain));
+        }
+    }
 }

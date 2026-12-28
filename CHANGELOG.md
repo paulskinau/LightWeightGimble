@@ -5,6 +5,11 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.4 (2026-12-28)
+
+- 360 photos outdoors had burnt-out white patches and a green tint in the sky, mostly straight up
+  and behind the phone
+
 ## 0.3 (2026-12-28)
 
 - A build with uncommitted work was not marked `+changes`
