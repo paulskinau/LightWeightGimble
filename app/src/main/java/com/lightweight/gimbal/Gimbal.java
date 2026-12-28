@@ -36,7 +36,9 @@ final class Gimbal implements GimbalLink.Listener {
     private final Map<Integer, String> lastPayload = new HashMap<>();
     private final Set<String> heard = new HashSet<>();
     private final Set<Integer> seenKinds = new HashSet<>();
-    private long lastAttitude;
+    private long lastAttitude, attitudeAt, recenterAsked, stillAt;   // recenterAsked is 0 unless waiting
+    // Signs match move(): turning right and tilting up count upwards.
+    private final Angle pan = new Angle(), tilt = new Angle();
     private BluetoothLeScanner scanner;
     private boolean active, connecting, moving;
     private int seq, yaw, pitch, logged;
@@ -45,6 +47,8 @@ final class Gimbal implements GimbalLink.Listener {
     int battery = -1;
     /** Run when the handle's trigger is pressed once. */
     Runnable trigger;
+    /** Run when the trigger is pressed twice. */
+    Runnable doubleTrigger;
     private BluetoothDevice device;
     private int buttons;
     private boolean askedToPair, tryPaired;
@@ -79,19 +83,37 @@ final class Gimbal implements GimbalLink.Listener {
         yaw = Math.round(yawDeg * 10);
         pitch = Math.round(pitchDeg * 10);
         boolean want = yaw != 0 || pitch != 0;
+        if (want) recenterAsked = 0; // steering takes over
         if (want && !moving) {
             moving = true;
             drive.run();
         } else if (!want && moving) {
             moving = false;
+            stillAt = SystemClock.elapsedRealtime();
             main.removeCallbacks(drive);
             link.sendStop(frame(Duml.ID_SPEED, Duml.speed(0, 0, 1)));
         }
     }
 
+    /**
+     * Where the gimbal points, as {pan, tilt, time of that report in ms}, or null if it has not
+     * said lately. The Osmo Mobile SE reports only once a second.
+     */
+    double[] angles() {
+        if (!ready || attitudeAt == 0 || SystemClock.elapsedRealtime() - attitudeAt > 3000) return null;
+        return new double[] { pan.degrees, tilt.degrees, attitudeAt };
+    }
+
+    /** True if the latest angle report was made with the gimbal at rest. */
+    boolean settled() {
+        return !moving && recenterAsked == 0 && attitudeAt - stillAt >= 300;
+    }
+
+    /** Takes effect on the next attitude report: the right command depends on a fresh angle. */
     void recenter() {
+        if (!ready) return;
         move(0, 0);
-        link.send(frame(Duml.ID_ANGLE, Duml.recenter()));
+        recenterAsked = SystemClock.elapsedRealtime();
     }
 
     /** Diagnostics: "sender receiver type set id payload..." in hex. */
@@ -223,6 +245,10 @@ final class Gimbal implements GimbalLink.Listener {
         } else if (s.startsWith("Disconnected")) {
             connecting = moving = false;
             battery = -1;
+            attitudeAt = 0;
+            pan.reset();
+            tilt.reset();
+            recenterAsked = 0;
             main.removeCallbacks(drive);
             main.removeCallbacks(timeout);
             main.postDelayed(search, 1_000);
@@ -241,6 +267,19 @@ final class Gimbal implements GimbalLink.Listener {
                     changed.run();
                 }
             }
+            if (f.set == Duml.SET_GIMBAL && f.id == Duml.ID_ATTITUDE && p.length >= 6) {
+                pan.update((short) Duml.u16(p, 4) / 10.0);
+                tilt.update(-(short) Duml.u16(p, 0) / 10.0); // the gimbal counts downwards as positive
+                attitudeAt = SystemClock.elapsedRealtime();
+                // Not a report from just as the movement was stopping.
+                if (recenterAsked != 0 && attitudeAt - recenterAsked >= 300) {
+                    boolean late = attitudeAt - recenterAsked > 3000; // never move out of the blue
+                    recenterAsked = 0;
+                    if (late) return;
+                    stillAt = attitudeAt + 1000;                      // the move takes a second
+                    link.send(frame(Duml.ID_ANGLE, Duml.recenter((short) Duml.u16(p, 0))));
+                }
+            }
             if (f.set == Duml.SET_GIMBAL && f.id == Duml.ID_ATTITUDE && p.length >= 6
                     && SystemClock.elapsedRealtime() - lastAttitude >= 500) {
                 lastAttitude = SystemClock.elapsedRealtime();
@@ -252,6 +291,10 @@ final class Gimbal implements GimbalLink.Listener {
                 if ((now & 0x10) != 0 && (buttons & 0x10) == 0 && trigger != null) {
                     Log.i(TAG, "Trigger");
                     trigger.run();
+                }
+                if ((now & 0x20) != 0 && (buttons & 0x20) == 0 && doubleTrigger != null) {
+                    Log.i(TAG, "Double trigger");
+                    doubleTrigger.run();
                 }
                 buttons = now;
             }

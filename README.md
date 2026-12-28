@@ -10,7 +10,22 @@ Plain Java, no third-party libraries.
 - Connects to the gimbal by itself and shows its battery
 - On-screen joystick with three speeds, recenter, face tracking
 - Handle buttons: shutter takes a photo or starts/stops recording, switch flips
-  camera, zoom slider zooms, trigger toggles face tracking
+  camera, zoom slider zooms, trigger toggles face tracking (twice: recenter)
+- Gallery: view photos and videos taken with the app, delete them, and trim videos into a new copy
+  (no re-encoding; the start snaps back to a key frame)
+- Metadata: photos carry EXIF (camera settings, time and offset, make, model, zoom, compass
+  direction, GPS); videos carry date, location, make and model. "Save location" in Settings turns
+  GPS off
+- Video stabilisation on the rear camera (on by default, in Settings)
+- "Wide" switches to the ultra-wide lens where the phone offers one; zooming never changes lens
+- Motion timelapse: aim and tap "Set start" and "Set end", pick 30 s to 30 min, press the shutter.
+  The gimbal goes to the start and creeps to the end while recording (played back 10x faster)
+- 360 photo: choose the 360 mode, aim at the height you want and press the shutter. The gimbal
+  recentres, turns through its pan range taking 7 or so stills with exposure locked, and the phone
+  stitches them into one equirectangular JPEG that viewers such as Google Photos can look around
+  in. It is a single band all the way round, not the sky and floor. Uses the ultra-wide lens where
+  there is one. Put the gimbal on a tripod or set it down: moving it, or things close by, shows up
+  at the joins
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 
@@ -35,6 +50,9 @@ The release build is signed with the debug key; it is for testing only.
 - Handle keys need the gimbal paired with the phone (the app asks). Shutter is
   volume up, switch is scan code 241, zoom is 418/419. The trigger arrives as
   bit 0x10 in byte 4 of set 04 id 57.
+- Level tilt has read as 180 degrees rather than 0 (seen 2026-12-28), and the angle command
+  does not treat +180 and -180 alike: the wrong sign turns the long way and jams at about 131.
+  Recenter waits for a fresh report and asks for the level on the same side.
 - With the motors inactive (no phone mounted), commands are ignored, although
   the angle command (set 04 id 14, type 0x40) still answers 00 (success).
 - A PC paired with the gimbal takes its connection; remove it there first.

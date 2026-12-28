@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -32,6 +33,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * The camera screen. It stays in portrait and turns its labels as the phone turns,
@@ -41,9 +43,12 @@ import java.util.Locale;
 public final class MainActivity extends Activity implements Camera.Listener, TextureView.SurfaceTextureListener {
     private static final String[] PERMISSIONS = {
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT };
-    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3;
-    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE" };
+        Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
+        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3, MOTION = 4, PANO = 5;
+    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE", "MOTION", "360" };
+    private static final int[] MOTION_SECONDS = { 30, 60, 300, 600, 1800 };
+    private static final String[] MOTION_LENGTHS = { "30 sec", "1 min", "5 min", "10 min", "30 min" };
     private static final int[] SPEEDS = { 15, 30, 60 };
     private static final String[] SPEED_NAMES = { "Slow", "Medium", "Fast" };
 
@@ -56,7 +61,17 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private Overlay overlay;
     private OrientationEventListener orientation;
     private TextView status, clock, qualityButton, zoomButton, trackButton, speedButton,
-            modeButton, shutter, lightButton, gridButton, recenterButton;
+            modeButton, shutter, lightButton, gridButton, recenterButton, startButton, endButton;
+    private LinearLayout motionRow;
+    private Motion motion;
+    private Panorama panorama;
+    private boolean stitching, wideBefore, frontBefore;
+    private int panoTurn;
+    private double panoFocal;
+    private double[] motionStart, motionEnd;
+    private int motionLength = 1;
+    private TextView wideButton;
+    private Meta meta;
     private View joystick;
     private int mode = VIDEO, speed, turns;
     private boolean tracking, joystickHeld, invertPan, invertTilt;
@@ -69,9 +84,14 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         speed = prefs.getInt("speed", 1);
         invertPan = prefs.getBoolean("invertPan", false);
         invertTilt = prefs.getBoolean("invertTilt", false);
-        camera = new Camera(this, main, this);
+        meta = new Meta(this, prefs);
+        motion = new Motion(main, motionHost);
+        panorama = new Panorama(main, panoHost);
+        camera = new Camera(this, main, this, meta);
+        camera.stabilise = prefs.getBoolean("stabilise", true);
         gimbal = new Gimbal(this, main, this::showStatus);
         gimbal.trigger = () -> setTracking(!tracking);
+        gimbal.doubleTrigger = this::recenter;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         build();
         WindowInsetsController bars = getWindow().getInsetsController();
@@ -163,6 +183,15 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             camera.apply();
             mark((TextView) v, camera.torch);
         });
+        chip(top, "Gallery", v -> {
+            panorama.cancel("360 photo stopped");
+            if (camera.recording) {
+                message("Stop recording first");
+                return;
+            }
+            drive(0, 0);
+            startActivity(new Intent(this, GalleryActivity.class));
+        });
         gridButton = chip(top, "Grid", v -> {
             overlay.grid = !overlay.grid;
             prefs.edit().putBoolean("grid", overlay.grid).apply();
@@ -170,6 +199,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             mark((TextView) v, overlay.grid);
         });
         mark(gridButton, overlay.grid);
+        // Tall enough for the longest label to stand on its end without being cut off.
+        for (int i = 0; i < top.getChildCount(); i++) {
+            TextView t = (TextView) top.getChildAt(i);
+            t.setGravity(Gravity.CENTER);
+            t.setMinHeight(dp(96));
+        }
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout bottom = new LinearLayout(this);
@@ -185,10 +220,18 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             prefs.edit().putInt("speed", speed).apply();
             speedButton.setText(SPEED_NAMES[speed]);
         });
+        wideButton = chip(left, "Wide", v -> toggleWide());
         zoomButton = chip(left, "1.0x", v -> {
             float next = camera.zoom < 1.9f ? 2 : camera.zoom < 3.9f ? 4 : 1;
             setZoom(next);
         });
+        // These are stacked closely and turn with the phone, so each needs as much height as width.
+        for (int i = 0; i < left.getChildCount(); i++) {
+            TextView t = (TextView) left.getChildAt(i);
+            t.setGravity(Gravity.CENTER);
+            t.setMinWidth(dp(80));
+            t.setMinHeight(dp(80));
+        }
         stickRow.addView(left);
         stickRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         joystick = new JoystickView(this, (x, y, held) -> {
@@ -202,13 +245,24 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         stickRow.addView(joystick, new LinearLayout.LayoutParams(dp(150), dp(150)));
         bottom.addView(stickRow);
 
+        motionRow = new LinearLayout(this);
+        startButton = action(motionRow, "Set start", v -> setPoint(true));
+        endButton = action(motionRow, "Set end", v -> setPoint(false));
+        action(motionRow, MOTION_LENGTHS[motionLength], v -> {
+            if (motion.running()) return;
+            motionLength = (motionLength + 1) % MOTION_SECONDS.length;
+            ((TextView) v).setText(MOTION_LENGTHS[motionLength]);
+        });
+        motionRow.setVisibility(View.GONE);
+        bottom.addView(motionRow);
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         modeButton = action(row, MODES[mode], v -> {
             if (camera.recording) return;
             setMode((mode + 1) % MODES.length);
         });
-        recenterButton = action(row, "Recenter", v -> gimbal.recenter());
+        recenterButton = action(row, "Recenter", v -> recenter());
         shutter = new TextView(this);
         shutter.setOnClickListener(v -> shutter());
         row.addView(shutter, new LinearLayout.LayoutParams(dp(72), dp(72)));
@@ -261,7 +315,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void styleShutter() {
         GradientDrawable d = new GradientDrawable();
         d.setStroke(dp(4), Color.WHITE);
-        d.setColor(mode == PHOTO || mode == PORTRAIT ? Color.WHITE : 0xFFE53935);
+        d.setColor(mode == PHOTO || mode == PORTRAIT || mode == PANO ? Color.WHITE : 0xFFE53935);
         d.setCornerRadius(camera.recording ? dp(14) : dp(36));
         shutter.setBackground(d);
     }
@@ -279,6 +333,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void showStatus() {
         if (status == null) return;
+        // The gimbal's idea of straight ahead may differ after reconnecting.
+        if (!gimbal.ready) {
+            motion.cancel("Lost the gimbal");
+            panorama.cancel("Lost the gimbal");
+            clearPoints();
+        }
         status.setText(gimbal.ready
                 ? "Gimbal" + (gimbal.battery >= 0 ? " " + gimbal.battery + "%" : " ok")
                 : "No gimbal");
@@ -288,14 +348,21 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     // ---- actions ----
 
     private void setMode(int next) {
+        motion.cancel("Motion timelapse stopped");
+        panorama.cancel("360 photo stopped");
+        boolean leavingPano = mode == PANO && next != PANO;
         // Skip portrait on phones that do not offer it.
         if (next == PORTRAIT && camera.portraitId() == null) next = VIDEO;
         mode = next;
+        motionRow.setVisibility(mode == MOTION ? View.VISIBLE : View.GONE);
         modeButton.setText(MODES[mode]);
         styleShutter();
+        if (mode == PANO) enterPano();
+        else if (leavingPano) lens(frontBefore, wideBefore);
         boolean portrait = mode == PORTRAIT;
         if (camera.portrait == portrait) return;
         camera.portrait = portrait;
+        wideOff();
         if (portrait && camera.front) {
             camera.front = false;
             message("Portrait uses the rear camera");
@@ -307,9 +374,162 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         openCamera();
     }
 
+    private void recenter() {
+        motion.cancel("Motion timelapse stopped");
+        panorama.cancel("360 photo stopped");
+        setTracking(false); // it would steer straight off again
+        gimbal.recenter();
+    }
+
+    // ---- 360 photo ----
+
+    /** The rear camera, on its widest lens so that fewer pictures are needed. */
+    private void enterPano() {
+        setTracking(false);
+        wideBefore = camera.wide;
+        frontBefore = camera.front;
+        if (camera.front) message("360 uses the rear camera");
+        lens(false, camera.wideId() != null);
+    }
+
+    /** Switches to the given camera and lens, unzoomed. */
+    private void lens(boolean front, boolean wide) {
+        if (camera.front == front && camera.wide == wide && camera.zoom == 1) return;
+        camera.front = front;
+        camera.wide = wide;
+        camera.zoom = 1;
+        mark(wideButton, wide);
+        showZoom();
+        overlay.face(-1, -1);
+        drive(0, 0);
+        openCamera();
+    }
+
+    private void panoShutter() {
+        double view = camera.viewAcross();
+        if (panorama.running()) {
+            panorama.cancel("360 photo stopped");
+        } else if (stitching) {
+            message("Still stitching the last one");
+        } else if (gimbal.angles() == null) {
+            message("Connect the gimbal first");
+        } else if (view > 0) {
+            setTracking(false);
+            gimbal.move(0, 0);
+            if (!gimbal.settled()) {
+                message("Hold still a second, then press again");
+                return;
+            }
+            panoTurn = camera.turn();
+            panoFocal = camera.focalPixels();
+            camera.locked = true;
+            camera.apply();
+            panorama.start(view);
+        }
+    }
+
+    private final Panorama.Host panoHost = new Panorama.Host() {
+        @Override public double[] angles() { return gimbal.angles(); }
+        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
+        @Override public void recenter() { gimbal.recenter(); }
+        @Override public void shoot(Consumer<byte[]> result) { camera.grab(result); }
+
+        @Override
+        public void progress(int shot, int of) {
+            clock.setTextColor(Color.WHITE);
+            clock.setText("360 " + shot + "/" + of);
+        }
+
+        @Override
+        public void done(List<Panorama.Shot> shots, String text) {
+            camera.locked = false;
+            camera.apply();
+            message(text);
+            stitching = shots != null;
+            clock.setText(stitching ? "Stitching" : "");
+            if (!stitching) return;
+            camera.savePanorama(shots, panoTurn, panoFocal, () -> {
+                stitching = false;
+                if ("Stitching".contentEquals(clock.getText())) clock.setText("");
+            });
+        }
+    };
+
+    // ---- motion timelapse ----
+
+    private void setPoint(boolean start) {
+        if (motion.running()) return;
+        double[] at = gimbal.angles();
+        if (at == null) {
+            message("Connect the gimbal first");
+            return;
+        }
+        if (!gimbal.settled()) {
+            message("Hold still a second, then tap again");
+            return;
+        }
+        if (start) motionStart = at;
+        else motionEnd = at;
+        mark(start ? startButton : endButton, true);
+        message(start ? "Start point saved" : "End point saved");
+    }
+
+    private void clearPoints() {
+        motionStart = motionEnd = null;
+        mark(startButton, false);
+        mark(endButton, false);
+    }
+
+    private void motionShutter() {
+        if (motion.running()) {
+            motion.cancel("Motion timelapse stopped");
+        } else if (motionStart == null || motionEnd == null) {
+            message("Aim, then tap Set start and Set end");
+        } else if (gimbal.angles() == null) {
+            message("Connect the gimbal first");
+        } else if (!camera.recording) {
+            setTracking(false);
+            gimbal.move(0, 0);
+            clock.setText("To start");
+            motion.start(motionStart, motionEnd, MOTION_SECONDS[motionLength]);
+        }
+    }
+
+    private final Motion.Host motionHost = new Motion.Host() {
+        @Override public double[] angles() { return gimbal.angles(); }
+        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
+        @Override public boolean recording() { return camera.recording; }
+
+        @Override
+        public boolean record() {
+            if (!camera.startRecording(3)) return false;
+            started = SystemClock.elapsedRealtime();
+            tick.run();
+            styleShutter();
+            return true;
+        }
+
+        @Override
+        public void done(String text) {
+            if (camera.recording) camera.stopRecording();
+            clock.setText("");
+            styleShutter();
+            message(text);
+        }
+    };
+
     private void shutter() {
+        if (mode == MOTION) {
+            motionShutter();
+            return;
+        }
+        if (mode == PANO) {
+            panoShutter();
+            return;
+        }
         if (mode == PORTRAIT) {
             if (preview.isAvailable()) camera.savePreview(preview.getBitmap(1080, 1920));
+            return; // a still, so do not fall through to recording
         } else if (mode == PHOTO) {
             camera.photo();
             return;
@@ -350,7 +570,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             message("Portrait uses the rear camera");
             return;
         }
+        if (mode == PANO) {
+            message("360 uses the rear camera");
+            return;
+        }
         camera.front = !camera.front;
+        wideOff();
         camera.zoom = 1;
         camera.torch = false;
         zoomButton.setText("1.0x");
@@ -367,28 +592,59 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void setZoom(float z) {
+        if (mode == PANO) return; // the pictures are planned for the whole lens
         camera.zoom = Math.max(1, Math.min(z, camera.maxZoom()));
-        zoomButton.setText(String.format(Locale.ROOT, "%.1fx", camera.zoom));
+        showZoom();
         camera.apply();
+    }
+
+    private void showZoom() {
+        zoomButton.setText(String.format(Locale.ROOT, "%.1fx", camera.shownZoom()));
+    }
+
+    /** Switches the ultra-wide lens on or off. Only this button does; zooming never changes lens. */
+    private void toggleWide() {
+        if (camera.recording || panorama.running() || !preview.isAvailable()) return;
+        if (camera.front || camera.portrait) {
+            message("Wide uses the rear camera, outside portrait mode");
+            return;
+        }
+        camera.wide = !camera.wide;
+        camera.zoom = 1;
+        mark(wideButton, camera.wide);
+        showZoom();
+        overlay.face(-1, -1);
+        drive(0, 0);
+        camera.open(preview.getSurfaceTexture());
+        qualityButton.setText(camera.quality.label);
+    }
+
+    /** Leaves wide, for the cameras that have no ultra-wide lens. */
+    private void wideOff() {
+        camera.wide = false;
+        mark(wideButton, false);
     }
 
     // ---- settings ----
 
     // Each on-screen control that can be hidden: its preference key and its name in the list.
     private static final String[] HIDEABLE = {
-        "joystick", "track", "speed", "zoom", "recenter", "light", "grid" };
+        "joystick", "track", "speed", "zoom", "wide", "recenter", "light", "grid" };
     private static final String[] SETTINGS = {
-        "On-screen joystick", "Track face button", "Speed button", "Zoom button",
-        "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt" };
+        "On-screen joystick", "Track face button", "Speed button", "Zoom button", "Wide lens button",
+        "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt",
+        "Save location in photos and videos", "Video stabilisation (rear camera)" };
 
     private boolean shown(String key) { return prefs.getBoolean("show_" + key, !key.equals("joystick")); }
 
     private void showControls() {
-        View[] views = { joystick, trackButton, speedButton, zoomButton, recenterButton, lightButton, gridButton };
+        View[] views = { joystick, trackButton, speedButton, zoomButton, wideButton, recenterButton, lightButton, gridButton };
         for (int i = 0; i < views.length; i++) {
             // Recenter keeps its space so the shutter stays in the middle.
             int hidden = views[i] == recenterButton ? View.INVISIBLE : View.GONE;
-            views[i].setVisibility(shown(HIDEABLE[i]) ? View.VISIBLE : hidden);
+            // No wide button on a phone without an ultra-wide lens.
+            boolean there = views[i] != wideButton || camera.wideId() != null;
+            views[i].setVisibility(there && shown(HIDEABLE[i]) ? View.VISIBLE : hidden);
         }
     }
 
@@ -398,6 +654,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         for (int i = 0; i < HIDEABLE.length; i++) on[i] = shown(HIDEABLE[i]);
         on[HIDEABLE.length] = invertPan;
         on[HIDEABLE.length + 1] = invertTilt;
+        on[HIDEABLE.length + 2] = meta.saveLocation();
+        on[HIDEABLE.length + 3] = camera.stabilise;
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMultiChoiceItems(SETTINGS, on, (dialog, i, checked) -> {
@@ -407,6 +665,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                     } else if (i == HIDEABLE.length) {
                         invertPan = checked;
                         prefs.edit().putBoolean("invertPan", checked).apply();
+                    } else if (i == HIDEABLE.length + 2) {
+                        prefs.edit().putBoolean(Meta.SAVE_LOCATION, checked).apply();
+                        meta.start();
+                    } else if (i == HIDEABLE.length + 3) {
+                        camera.stabilise = checked;
+                        prefs.edit().putBoolean("stabilise", checked).apply();
+                        camera.apply();
                     } else {
                         invertTilt = checked;
                         prefs.edit().putBoolean("invertTilt", checked).apply();
@@ -418,10 +683,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void drive(float yaw, float pitch) {
+        if (motion.running() || panorama.running()) return; // the timelapse or 360 photo is steering
         gimbal.move(invertPan ? -yaw : yaw, invertTilt ? -pitch : pitch);
     }
 
     private void setTracking(boolean on) {
+        if (on && (panorama.running() || motion.running())) return;
         tracking = on;
         mark(trackButton, on);
         if (!on) {
@@ -512,11 +779,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         openCamera();
         connectGimbal();
+        meta.start(); // location may only just have been allowed
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        meta.start();
         orientation.enable();
         openCamera();
         connectGimbal();
@@ -525,11 +794,14 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     @Override
     protected void onPause() {
         orientation.disable();
+        panorama.cancel("360 photo stopped"); // while the gimbal can still be told to stop
         setTracking(false);
         gimbal.stop();
         camera.close();
         tick.run();
         super.onPause();
+        motion.cancel("Motion timelapse stopped");
+        meta.stop();
     }
 
     @Override

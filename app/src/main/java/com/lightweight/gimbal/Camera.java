@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.graphics.ImageDecoder;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.Bitmap;
@@ -16,6 +17,7 @@ import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.location.Location;
 import android.media.CamcorderProfile;
 import android.media.Image;
 import android.media.ImageReader;
@@ -30,11 +32,13 @@ import android.util.Range;
 import android.util.Size;
 import android.view.Surface;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Camera2 preview, photos and video. Call everything from the main thread. */
 @SuppressLint("MissingPermission")
@@ -70,6 +74,9 @@ final class Camera {
     private final Handler io;
     private final Listener listener;
     private final CameraManager manager;
+    private final Meta meta;
+    /** The latest preview frame's settings, for the portrait photo's metadata. */
+    private CaptureResult lastFrame;
 
     private CameraDevice device;
     private CameraCaptureSession session;
@@ -85,13 +92,24 @@ final class Camera {
     boolean front, torch;
     /** Blurred background, using the phone's own effect. Rear camera only. */
     boolean portrait;
+    /** The ultra-wide lens in place of the main rear one. */
+    boolean wide;
+    /** The phone's video stabilisation, on the cameras that have it. */
+    boolean stabilise = true;
+    private String wideId;
+    private float wideFactor;
+    private boolean wideSearched;
     boolean recording;
+    /** Holds exposure and white balance, so that the pictures of a 360 photo match. */
+    boolean locked;
+    private volatile Consumer<byte[]> grabber;
     float zoom = 1;
     Quality quality = ALL[0];
     /** Clockwise rotation of the phone from portrait, used to tag photos and video. */
     int rotation;
 
-    Camera(Context c, Handler main, Listener l) {
+    Camera(Context c, Handler main, Listener l, Meta meta) {
+        this.meta = meta;
         context = c;
         this.main = main;
         listener = l;
@@ -131,7 +149,42 @@ final class Camera {
                 CameraMetadata.CONTROL_EXTENDED_SCENE_MODE_BOKEH_CONTINUOUS);
     }
 
+    /**
+     * The ultra-wide rear camera, or null. Like the blur camera it may be left out of the camera
+     * list. Very small sensors are skipped, as those are macro and depth cameras.
+     */
+    String wideId() {
+        if (wideSearched) return wideId;
+        wideSearched = true;
+        double main = 0, widest = 0;
+        for (int n = 0; n < 8; n++) {
+            try {
+                CameraCharacteristics c = manager.getCameraCharacteristics(String.valueOf(n));
+                Integer facing = c.get(CameraCharacteristics.LENS_FACING);
+                if (facing == null || facing != CameraMetadata.LENS_FACING_BACK) continue;
+                Size pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                float width = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE).getWidth();
+                float focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)[0];
+                double view = width / (2 * focal); // tangent of half the horizontal angle
+                if (main == 0) main = view;        // the first rear camera is the main one
+                if ((long) pixels.getWidth() * pixels.getHeight() >= 5_000_000 && view > widest) {
+                    widest = view;
+                    wideId = String.valueOf(n);
+                }
+            } catch (CameraAccessException | RuntimeException e) {
+                // No camera with this number.
+            }
+        }
+        if (widest < main * 1.2) wideId = null;
+        else wideFactor = (float) (main / widest);
+        return wideId;
+    }
+
+    /** The zoom to show, relative to the main camera. */
+    float shownZoom() { return wide ? wideFactor * zoom : zoom; }
+
     private String cameraId() throws CameraAccessException {
+        if (wide && !front && !portrait && wideId() != null) return wideId();
         String blurred = portrait ? portraitId() : null;
         if (blurred != null) return blurred;
         int want = front ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK;
@@ -177,6 +230,7 @@ final class Camera {
 
     void close() {
         generation++;
+        grabber = null;
         if (recording) stopRecording();
         if (device != null) device.close();
         if (reader != null) reader.close();
@@ -211,7 +265,8 @@ final class Camera {
                 boolean size = false, rate = false;
                 for (Size s : sizes) size |= s.getWidth() == q.width && s.getHeight() == q.height;
                 for (Range<Integer> r : rates) rate |= r.getUpper() >= q.fps;
-                if (size && rate && CamcorderProfile.hasProfile(cameraNumber, profile)) out.add(q);
+                // Hidden cameras have no profiles of their own; the main camera's stand in.
+                if (size && rate && CamcorderProfile.hasProfile(wide ? 0 : cameraNumber, profile)) out.add(q);
             }
         }
         if (out.isEmpty()) out.add(ALL[ALL.length - 1]);
@@ -263,6 +318,13 @@ final class Camera {
         if (session == null) return;
         request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
         blur(request);
+        request.set(CaptureRequest.CONTROL_AE_LOCK, locked);
+        request.set(CaptureRequest.CONTROL_AWB_LOCK, locked);
+        int steady = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
+        for (int m : chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)) {
+            if (stabilise && !portrait && m == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) steady = m;
+        }
+        request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
         request.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
         request.set(CaptureRequest.FLASH_MODE,
                 torch ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
@@ -285,6 +347,7 @@ final class Camera {
     private final CameraCaptureSession.CaptureCallback onFrame = new CameraCaptureSession.CaptureCallback() {
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult result) {
+            lastFrame = result;
             Face best = null;
             Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
             if (faces != null) {
@@ -324,6 +387,7 @@ final class Camera {
 
     void photo() {
         if (session == null || recording) return;
+        grabber = null; // left over from a 360 still that never arrived
         try {
             CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());
@@ -342,6 +406,10 @@ final class Camera {
      */
     void savePreview(Bitmap upright) {
         int turn = rotation;
+        CaptureResult shot = lastFrame;
+        Location where = meta.location();
+        boolean wasFront = front;
+        float wasZoom = zoom;
         io.post(() -> {
             try {
                 Matrix m = new Matrix();
@@ -351,6 +419,7 @@ final class Camera {
                 try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out);
                 }
+                meta.photo(uri, shot, where, wasFront, wasZoom, bitmap.getWidth(), bitmap.getHeight());
                 publish(uri);
                 main.post(() -> listener.message("Photo saved"));
             } catch (IOException | RuntimeException e) {
@@ -380,15 +449,133 @@ final class Camera {
             ByteBuffer data = image.getPlanes()[0].getBuffer();
             byte[] jpeg = new byte[data.remaining()];
             data.get(jpeg);
+            Consumer<byte[]> wanted = grabber;
+            if (wanted != null) {
+                grabber = null;
+                main.post(() -> wanted.accept(jpeg));
+                return;
+            }
             Uri uri = create(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/jpeg", "DCIM/Gimbal");
             try (OutputStream out = resolver.openOutputStream(uri)) {
                 out.write(jpeg);
             }
+            meta.photo(uri, null, meta.location(), front, zoom, image.getWidth(), image.getHeight());
             publish(uri);
             main.post(() -> listener.message("Photo saved"));
         } catch (IOException | RuntimeException e) {
             main.post(() -> fail("Photo not saved", e));
         }
+    }
+
+    // ---- 360 photos ----
+
+    /** How the sensor picture must be turned to stand upright. */
+    int turn() { return orientation(); }
+
+    /** Focal length in pixels of a full-size still, or 0 while the camera is closed. */
+    double focalPixels() {
+        if (chars == null || session == null) return 0;
+        Size still = photoSize();
+        Size pixels = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+        Rect active = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        float width = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE).getWidth();
+        float focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)[0];
+        return focal * still.getWidth() / (width * active.width() / pixels.getWidth());
+    }
+
+    /** How many degrees across an upright still is, or 0 while the camera is closed. */
+    double viewAcross() {
+        double focal = focalPixels();
+        if (focal == 0) return 0;
+        Size still = photoSize();
+        int across = orientation() % 180 == 0 ? still.getWidth() : still.getHeight();
+        return Math.toDegrees(2 * Math.atan(across / (2 * focal)));
+    }
+
+    /** Takes a still without saving it; the JPEG, or null, comes back on the main thread. */
+    void grab(Consumer<byte[]> result) {
+        if (session == null || recording) {
+            result.accept(null);
+            return;
+        }
+        try {
+            CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+            b.addTarget(reader.getSurface());
+            b.set(CaptureRequest.CONTROL_AE_LOCK, locked);
+            b.set(CaptureRequest.CONTROL_AWB_LOCK, locked);
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
+            b.set(CaptureRequest.JPEG_ORIENTATION, 0); // turned upright when stitching
+            grabber = result;
+            session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
+                    grabber = null;
+                    result.accept(null);
+                }
+            }, main);
+        } catch (CameraAccessException | RuntimeException e) {
+            grabber = null;
+            fail("Photo failed", e);
+            result.accept(null);
+        }
+    }
+
+    // Long side of each picture as stitched, and the widest the 360 photo may be.
+    private static final int PIECE = 2048, WIDEST = 6144;
+
+    /**
+     * Stitches and saves a 360 photo in the background.
+     *
+     * @param turn and focal as they were when the pictures were taken
+     * @param finished run on the main thread, whether or not it worked
+     */
+    void savePanorama(List<Panorama.Shot> shots, int turn, double focal, Runnable finished) {
+        Location where = meta.location();
+        io.post(() -> {
+            Uri uri = null;
+            try {
+                List<Pano.Frame> frames = new ArrayList<>();
+                for (Panorama.Shot s : shots) frames.add(frame(s, turn, focal));
+                Pano.refine(frames);
+                Pano.Result r = Pano.compose(frames, WIDEST);
+                frames.clear();
+                Bitmap bitmap = Bitmap.createBitmap(r.pixels, r.width, r.height, Bitmap.Config.ARGB_8888);
+                r.pixels = null;
+                ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, jpeg);
+                uri = create(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/jpeg", "DCIM/Gimbal");
+                try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
+                    out.write(Pano.tag(jpeg.toByteArray(), r));
+                }
+                meta.photo(uri, null, where, false, 1, r.width, r.height);
+                publish(uri);
+                main.post(() -> listener.message("360 photo saved"));
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                if (uri != null) context.getContentResolver().delete(uri, null, null);
+                Log.e("Gimbal", "360 photo not saved", e);
+                main.post(() -> listener.message("360 photo not saved"));
+            }
+            main.post(finished);
+        });
+    }
+
+    private static Pano.Frame frame(Panorama.Shot s, int turn, double focal) throws IOException {
+        int[] full = new int[1];
+        Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(s.jpeg)), (d, info, source) -> {
+            d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+            full[0] = Math.max(w, h);
+            double scale = Math.min(1, (double) PIECE / full[0]);
+            d.setTargetSize((int) Math.round(w * scale), (int) Math.round(h * scale));
+        });
+        double scale = (double) Math.max(b.getWidth(), b.getHeight()) / full[0];
+        Matrix m = new Matrix();
+        m.postRotate(turn);
+        b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        int[] pixels = new int[b.getWidth() * b.getHeight()];
+        b.getPixels(pixels, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
+        return new Pano.Frame(pixels, b.getWidth(), b.getHeight(), focal * scale,
+                Math.toRadians(s.pan), Math.toRadians(s.tilt));
     }
 
     // ---- video ----
@@ -398,7 +585,7 @@ final class Camera {
         if (session == null || recording) return false;
         try {
             video = create(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/mp4", "DCIM/Gimbal");
-            file = context.getContentResolver().openFileDescriptor(video, "w");
+            file = context.getContentResolver().openFileDescriptor(video, "rw");
             recorder = new MediaRecorder(context);
             boolean lapse = captureFps > 0;
             if (!lapse) recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER);
@@ -418,6 +605,8 @@ final class Camera {
                 recorder.setAudioChannels(2);
             }
             recorder.setOrientationHint(orientation());
+            Location where = meta.location();
+            if (where != null) recorder.setLocation((float) where.getLatitude(), (float) where.getLongitude());
             recorder.prepare();
             session.close();
             session = null;
@@ -449,6 +638,7 @@ final class Camera {
         }
         if (saved) {
             release();
+            Meta.video(context, video, 0);
             publish(video);
             video = null;
             listener.message("Video saved");
