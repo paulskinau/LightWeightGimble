@@ -39,7 +39,8 @@ final class Panorama {
     }
 
     static final class Shot {
-        final byte[] jpeg;
+        /** Set to null once decoded, to free the memory. */
+        byte[] jpeg;
         /** Degrees from straight ahead, right and up. */
         final double pan, tilt;
         /** Which sweep it belongs to, from the bottom. */
@@ -66,6 +67,8 @@ final class Panorama {
     private static final double REACH = 240, CLOSE = 3;
     // The level row aims just below level, so that reaching it never means crossing level.
     static final double[] ROWS = { -44, -3, 39 };
+    // The selfie camera's view is narrow, so two positions, overlapping the main pictures well.
+    static final double[] SELFIE = { -24, 24 };
     private static final float CROSSING = 20;                   // degrees per second
     private static final int FIRST_MS = 2000, STEP_MS = 1000;   // time given to each move
     private static final int METER_MS = 1500;                   // for a camera to judge the light
@@ -118,13 +121,15 @@ final class Panorama {
         main.postDelayed(tick, TICK_MS);
     }
 
-    // With everything: the three rows, then three from the selfie camera, facing straight forward,
+    // With everything: the three rows, then three more from the selfie camera, facing forward,
     // which sees the patch behind that the gimbal cannot turn far enough to show the main one.
-    private int count() { return all ? targets.length * ROWS.length + ROWS.length : targets.length; }
+    private int count() { return all ? (targets.length + SELFIE.length) * ROWS.length : targets.length; }
 
     private boolean selfie() { return all && index >= targets.length * ROWS.length; }
 
-    private int row() { return selfie() ? ROWS.length + index - targets.length * ROWS.length : index / targets.length; }
+    private int row() {
+        return selfie() ? ROWS.length + (index - targets.length * ROWS.length) / SELFIE.length : index / targets.length;
+    }
 
     /** Degrees above level to tilt to. The selfie rows run from the top, where the others ended. */
     private double up() {
@@ -133,9 +138,9 @@ final class Panorama {
 
     /** Each row runs the opposite way to the one before, to save going back. */
     private double panTarget() {
-        if (selfie()) return 0;
-        int i = index % targets.length;
-        return targets[row() % 2 == 0 ? i : targets.length - 1 - i];
+        double[] across = selfie() ? SELFIE : targets;
+        int i = (selfie() ? index - targets.length * ROWS.length : index) % across.length;
+        return across[row() % 2 == 0 ? i : across.length - 1 - i];
     }
 
     void cancel(String why) {
@@ -264,7 +269,7 @@ final class Panorama {
         } else {
             tries = 0;
             if (all && index == targets.length * ROWS.length) {
-                host.lock(false); // the other camera has to judge the light for itself
+                host.lock(false); // the other camera takes its own white balance
                 ready = 0;
                 enter(State.SWITCH);
             } else {

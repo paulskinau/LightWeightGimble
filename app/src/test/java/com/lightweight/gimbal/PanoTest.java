@@ -96,13 +96,15 @@ public class PanoTest {
         double pitch = Math.toRadians(10);
         List<Pano.Frame> frames = frames(pitch, 1.5);
         double before = meanError(Pano.compose(frames, 6144, false));
-        Pano.refine(frames);
-        // The whole picture may end up turned by the first frame's own error, so allow for that.
-        double turned = frames.get(0).yaw - Math.toRadians(ROUND[0]);
-        for (Pano.Frame f : frames) f.yaw -= turned;
-        double after = meanError(Pano.compose(frames, 6144, false));
+        Pano.Depth depth = Align.solve(frames, () -> { });
+        // The whole picture may end up turned by the pictures' average error, so allow for that.
+        double turned = heading(frames.get(0)) - Math.toRadians(ROUND[0]);
+        for (Pano.Frame f : frames) f.rotateAbout(-turned);
+        double after = meanError(Pano.compose(frames, depth, 6144, false, () -> { }));
         assertTrue(before + " then " + after, after < 6 && after < before / 2);
     }
+
+    private static double heading(Pano.Frame f) { return Math.atan2(f.turn[2], f.turn[8]); }
 
     @Test
     public void aPartTurnIsCroppedToWhatWasSeen() {

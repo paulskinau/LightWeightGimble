@@ -564,6 +564,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
         @Override
         public boolean camera(boolean front) {
+            camera.copying = front;
             if (camera.front != front) lens(front, !front && camera.wideId() != null);
             return camera.focalPixels() > 0;
         }
@@ -579,6 +580,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
         @Override
         public void done(List<Panorama.Shot> shots, String text) {
+            camera.copying = false;
             camera.locked = false;
             camera.apply();
             if (shots == null) {
