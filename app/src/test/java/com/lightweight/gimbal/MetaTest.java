@@ -98,7 +98,7 @@ public class MetaTest {
 
     @Test
     public void aTrimmedCopyKeepsWhoRecordedIt() {
-        assertEquals("new", Meta.trimmed(null, "new"));
+        assertEquals("unknown; trimmed by new", Meta.trimmed(null, "new"));
         assertEquals("old; trimmed by new", Meta.trimmed("old", "new"));
         assertEquals("old; trimmed by newer", Meta.trimmed("old; trimmed by new", "newer"));
     }

@@ -5,6 +5,12 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.3 (2026-12-28)
+
+- A build with uncommitted work was not marked `+changes`
+- Trimming a video that named no version made it look recorded by the trimming build
+- Version lookup: said nothing was newer when it could not check; missed the trimming build
+
 ## 0.2 (2026-12-28)
 
 - Photos and videos record the version, branch and commit of the app. Trimmed videos keep the

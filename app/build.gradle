@@ -1,7 +1,7 @@
 plugins { id 'com.android.application' }
 
 // Raise this with every change that reaches the app, and describe it in CHANGELOG.md.
-def appVersion = '0.2'
+def appVersion = '0.3'
 
 // Which source is being built, so that any photo or video can be traced back to it.
 def git = { String... args ->
@@ -17,10 +17,13 @@ def git = { String... args ->
 }
 def commit = git('rev-parse', '--short=10', 'HEAD')
 def source = 'source unknown'
-if (commit != null) {
+// Paths from the top of the repository, wherever git is run from.
+def changed = git('status', '--porcelain', '--', ':/app', ':/build.gradle', ':/settings.gradle',
+        ':/gradle.properties', ':/gradle')
+// Without the answer it cannot be called clean.
+if (commit != null && changed != null) {
     def branch = git('rev-parse', '--abbrev-ref', 'HEAD')
     // Changes not yet committed cannot be traced exactly, so say that there are some.
-    def changed = git('status', '--porcelain', '--', '../app', '../build.gradle', '../settings.gradle', '../gradle')
     source = "${branch} ${commit}${changed ? ' +changes' : ''}"
 }
 def build = git('rev-list', '--count', 'HEAD') ?: '0'
@@ -49,6 +52,9 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Files a test reads, so that changing one runs the tests again.
+tasks.withType(Test).configureEach { inputs.files('build.gradle', '../CHANGELOG.md') }
 
 // No runtime dependencies on purpose. JUnit is only for tests on the PC.
 dependencies { testImplementation 'junit:junit:4.13.2' }

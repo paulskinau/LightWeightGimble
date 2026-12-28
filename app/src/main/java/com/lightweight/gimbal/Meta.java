@@ -206,7 +206,8 @@ final class Meta implements LocationListener, SensorEventListener {
 
     /** What to write on a trimmed copy: still who recorded it, which is where most faults would be. */
     static String trimmed(String recorded, String by) {
-        if (recorded == null) return by;
+        // Without this the trimming build would pass for the one that filmed it.
+        if (recorded == null) recorded = "unknown";
         int before = recorded.indexOf("; trimmed by ");
         return (before < 0 ? recorded : recorded.substring(0, before)) + "; trimmed by " + by;
     }
