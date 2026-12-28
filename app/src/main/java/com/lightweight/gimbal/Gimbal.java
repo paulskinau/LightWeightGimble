@@ -27,6 +27,13 @@ final class Gimbal implements GimbalLink.Listener {
     private static final String TAG = "Gimbal";
     private static final int DJI_COMPANY = 0x08AA;
     private static final int SEND_MS = 100, HOLD = 3;   // 10 Hz, each command lasts 0.3 s
+    // Speed commands stop at 95 degrees of pan, and beyond it the gimbal ignores them altogether,
+    // tilt included. "Move this much further" commands still work there (measured 2026-12-28).
+    private static final double SPEEDS_REACH = 93;
+    // Such moves carry out in full, a little faster than the same speed asked as a speed.
+    private static final double NUDGE_SHARE = 0.75;
+    /** Movement asked for and not yet sent as such a command, {pan, up} in 0.1 deg. */
+    private final double[] owed = new double[2];
 
     private final Context context;
     private Handler main;   // not final: the Runnable fields below refer to them
@@ -95,6 +102,22 @@ final class Gimbal implements GimbalLink.Listener {
         }
     }
 
+    /** Sends one command's worth of the movement asked for. */
+    private void steer() {
+        if (Math.abs(pan.degrees) < SPEEDS_REACH) {
+            link.sendSpeed(frame(Duml.ID_SPEED, Duml.speed(yaw, pitch, HOLD)));
+            return;
+        }
+        // Slow movement is less than a tenth of a degree a time, so it is saved up.
+        owed[0] += yaw * (SEND_MS / 1000.0) * NUDGE_SHARE;
+        owed[1] += pitch * (SEND_MS / 1000.0) * NUDGE_SHARE;
+        int right = (int) owed[0], up = (int) owed[1];
+        if (right == 0 && up == 0) return;
+        owed[0] -= right;
+        owed[1] -= up;
+        link.sendSpeed(frame(Duml.ID_ANGLE, Duml.nudge(right, up, SEND_MS / 100)));
+    }
+
     /**
      * Where the gimbal points, as {pan, tilt, time of that report in ms}, or null if it has not
      * said lately. The Osmo Mobile SE reports only once a second.
@@ -112,6 +135,7 @@ final class Gimbal implements GimbalLink.Listener {
     /** Turns to this many degrees right of straight ahead, keeping the tilt. */
     void pan(double degrees, int ms) {
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = 0;
         if (!ready) return;
         stillAt = SystemClock.elapsedRealtime() + ms;
@@ -121,6 +145,7 @@ final class Gimbal implements GimbalLink.Listener {
     /** Turns and tilts, to degrees right of straight ahead and above level. */
     void aim(double degrees, double up, int ms) {
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = 0;
         if (!ready) return;
         stillAt = SystemClock.elapsedRealtime() + ms;
@@ -132,6 +157,7 @@ final class Gimbal implements GimbalLink.Listener {
     void recenter() {
         if (!ready) return;
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = SystemClock.elapsedRealtime();
     }
 
@@ -155,7 +181,7 @@ final class Gimbal implements GimbalLink.Listener {
         @Override
         public void run() {
             if (!moving) return;
-            link.sendSpeed(frame(Duml.ID_SPEED, Duml.speed(yaw, pitch, HOLD)));
+            steer();
             main.postDelayed(this, SEND_MS);
         }
     };
