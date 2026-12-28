@@ -39,9 +39,13 @@ public class AlignTest {
 
     private static final class Made {
         final List<Pano.Frame> frames = new ArrayList<>(), truth = new ArrayList<>();
+        /** Degrees across what the main camera sees. */
+        final double view;
         /** Where the main camera's lens was on average. */
         final double[] middle = new double[3];
         private int mains;
+
+        Made(double view) { this.view = view; }
 
         /**
          * A picture at a pan and tilt of the gimbal, labelled with those but taken slightly off.
@@ -49,7 +53,7 @@ public class AlignTest {
          * @param plain nothing in it to match on
          */
         void add(double pan, double tilt, boolean front, boolean plain) {
-            double focal = W / 2 / Math.tan(Math.toRadians(front ? SELFIE : MAIN) / 2);
+            double focal = W / 2 / Math.tan(Math.toRadians(front ? SELFIE : view) / 2);
             double yaw = Math.toRadians(front ? pan + 180 : pan), pitch = Math.toRadians(front ? -tilt : tilt);
             Pano.Frame real = new Pano.Frame(null, W, H, focal, yaw, pitch);
             // Seen from the selfie camera, the phone's right and ahead are the other way round.
@@ -134,14 +138,16 @@ public class AlignTest {
         }
     }
 
-    private static final double[] PANS = Panorama.plan(MAIN);
     /** The main picture taken level and nearly straight ahead, to judge the others against. */
-    private static final int LEVEL = PANS.length + PANS.length / 2;
+    private static int level(double view) {
+        int pans = Panorama.plan(view).length;
+        return pans + pans / 2;
+    }
 
-    private static Made sphere(boolean somePlain) {
-        Made made = new Made();
+    private static Made sphere(double view, boolean somePlain) {
+        Made made = new Made(view);
         for (double tilt : Panorama.ROWS) {
-            for (double pan : PANS) made.add(pan, tilt, false, false);
+            for (double pan : Panorama.plan(view)) made.add(pan, tilt, false, false);
         }
         for (double tilt : Panorama.ROWS) {
             for (double pan : Panorama.SELFIE) made.add(pan, tilt, true, somePlain && pan > 0 && tilt > -10);
@@ -149,29 +155,33 @@ public class AlignTest {
         return made;
     }
 
-    private static double worstSelfie(Made made) {
+    private static double worstSelfie(Made made, double view) {
         double worst = 0;
-        for (int i = Panorama.ROWS.length * PANS.length; i < made.frames.size(); i++) {
-            worst = Math.max(worst, made.wrong(LEVEL, i));
+        for (int i = Panorama.ROWS.length * Panorama.plan(view).length; i < made.frames.size(); i++) {
+            worst = Math.max(worst, made.wrong(level(view), i));
         }
         return worst;
     }
 
     @Test
     public void theSelfieCameraFollowsTheMainOneWhereItHasNothingToGoOn() {
-        // The selfie pictures at one side are plain, like a patio in shadow.
-        Made made = sphere(true);
-        Align.solve(made.frames, () -> { });
-        System.out.printf("plain: worst %.2f degrees%n", worstSelfie(made));
-        assertTrue("selfie picture out by " + worstSelfie(made) + " degrees", worstSelfie(made) < 0.8);
+        // Lenses of several widths: only some stop the two cameras at the same pans.
+        for (double view : new double[] { 65, MAIN, 95 }) {
+            // The selfie pictures at one side are plain, like a patio in shadow.
+            Made made = sphere(view, true);
+            Align.solve(made.frames, () -> { });
+            double worst = worstSelfie(made, view);
+            System.out.printf("plain %.0f: worst %.2f degrees%n", view, worst);
+            assertTrue("view " + view + ": selfie picture out by " + worst + " degrees", worst < 0.8);
+        }
     }
 
     @Test
     public void thePictureBehindMatchesWhatWasThere() {
-        Made made = sphere(false);
+        Made made = sphere(MAIN, false);
         Pano.Depth depth = Align.solve(made.frames, () -> { });
-        double behind = made.behind(Pano.compose(made.frames, depth, 6144, true, () -> { }), LEVEL);
-        System.out.printf("all textured: worst %.2f degrees, behind differs by %.1f%n", worstSelfie(made), behind);
+        double behind = made.behind(Pano.compose(made.frames, depth, 6144, true, () -> { }), level(MAIN));
+        System.out.printf("textured: worst %.2f degrees, behind differs by %.1f%n", worstSelfie(made, MAIN), behind);
         assertTrue("behind differs by " + behind, behind < 2.5);
     }
 }

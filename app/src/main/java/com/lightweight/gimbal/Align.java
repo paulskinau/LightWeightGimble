@@ -92,7 +92,7 @@ final class Align {
         final double[][] arm, head;
         /**
          * For each picture from the other camera, the first camera's picture taken from the same
-         * gimbal position, or -1.
+         * gimbal position or the nearest to it, or -1.
          */
         final int[] twin;
         /** How far the other camera is from facing exactly backwards, about its own axes. */
@@ -119,10 +119,14 @@ final class Align {
             place(frames);
         }
 
+        /** Whether there are pictures from the other camera to hold to the first's. */
+        boolean paired() { return Arrays.stream(twin).anyMatch(t -> t >= 0); }
+
         /** The first camera's picture looking nearest to straight the other way from picture i. */
         private static int behind(List<Pano.Frame> frames, int i) {
             double[] t = frames.get(i).turn;
-            double best = Math.cos(Math.toRadians(10));
+            // With some lenses the two cameras stop at different pans, up to half a step apart.
+            double best = Math.cos(Math.toRadians(35));
             int found = -1;
             for (int j = 0; j < frames.size(); j++) {
                 double[] u = frames.get(j).turn;
@@ -483,6 +487,9 @@ final class Align {
                         // Two pictures from one camera share its lens, so change both together.
                         boolean both = pa == pb;
                         if (both && one == b) continue;
+                        // The first camera's pictures are the reference: what the other shares
+                        // with them places the other's, and never moves them.
+                        if (k < 3 && a.camera != b.camera && one.camera == 0) continue;
                         change(one, k, nudge);
                         if (both) change(b, k, nudge);
                         boolean got = error(a, b, m, m.near, moved);
@@ -561,6 +568,7 @@ final class Align {
                 double w = AS_MANY_AS / sq(FITTED);
                 normal[fitted + k][fitted + k] += w;
                 right[fitted + k] -= w * rig.fitted[k];
+                if (!rig.paired()) continue;
                 double apart = rig.at[6 + k] - rig.at[3 + k];
                 w = AS_MANY_AS / sq(APART);
                 int one = lenses + 3 + k, other = lenses + 6 + k;
