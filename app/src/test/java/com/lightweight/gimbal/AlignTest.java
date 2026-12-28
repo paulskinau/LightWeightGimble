@@ -1,0 +1,177 @@
+package com.lightweight.gimbal;
+
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class AlignTest {
+    private static final int W = 300, H = 400;
+    // Degrees wide: the main camera's ultra-wide lens, and the selfie camera's narrower one.
+    private static final double MAIN = 79, SELFIE = 56;
+    /** Everything is this many metres from the point the gimbal turns about. */
+    private static final double FAR = 3;
+
+    // Where each lens is from that point: right, up and ahead of the back of the phone, in metres.
+    private static final double[] MAIN_LENS = { -0.02, 0.07, 0.01 }, SELFIE_LENS = { 0, 0.075, 0 };
+
+    /** How far the phone really is from where the gimbal says: about its right, up and ahead. */
+    private static final double[] OFF = { 0.5, 2.5, 0.5 };
+    /** How far the selfie camera is from pointing exactly backwards: cameras are fitted this well. */
+    private static final double[] MOUNT = { 0.6, -0.5, 0.3 };
+
+    private static int scene(double[] d) {
+        double yaw = Math.atan2(d[0], d[2]), lat = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+        double v = 128 + 50 * Math.sin(7 * yaw) * Math.cos(9 * lat) + 40 * Math.sin(17 * yaw + 13 * lat)
+                + 30 * Math.cos(29 * yaw - 23 * lat);
+        int g = (int) Math.max(0, Math.min(255, v));
+        return 0xFF000000 | g << 16 | g << 8 | g;
+    }
+
+    /** What is seen from p looking along d. */
+    private static int seen(double[] p, double[] d) {
+        double along = p[0] * d[0] + p[1] * d[1] + p[2] * d[2];
+        double far = Math.sqrt(along * along - (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) + FAR * FAR) - along;
+        return scene(new double[] { p[0] + far * d[0], p[1] + far * d[1], p[2] + far * d[2] });
+    }
+
+    private static final class Made {
+        final List<Pano.Frame> frames = new ArrayList<>(), truth = new ArrayList<>();
+        /** Where the main camera's lens was on average. */
+        final double[] middle = new double[3];
+        private int mains;
+
+        /**
+         * A picture at a pan and tilt of the gimbal, labelled with those but taken slightly off.
+         *
+         * @param plain nothing in it to match on
+         */
+        void add(double pan, double tilt, boolean front, boolean plain) {
+            double focal = W / 2 / Math.tan(Math.toRadians(front ? SELFIE : MAIN) / 2);
+            double yaw = Math.toRadians(front ? pan + 180 : pan), pitch = Math.toRadians(front ? -tilt : tilt);
+            Pano.Frame real = new Pano.Frame(null, W, H, focal, yaw, pitch);
+            // Seen from the selfie camera, the phone's right and ahead are the other way round.
+            double[] mirror = front ? new double[] { -1, 1, -1 } : new double[] { 1, 1, 1 };
+            for (int k = 0; k < 3; k++) {
+                real.rotate(k, Math.toRadians(mirror[k] * OFF[k] + (front ? MOUNT[k] : 0)));
+            }
+            double[] lens = front ? SELFIE_LENS : MAIN_LENS, at = new double[3], d = new double[3];
+            for (int r = 0; r < 3; r++) {
+                for (int k = 0; k < 3; k++) at[r] += real.turn[3 * r + k] * mirror[k] * lens[k];
+            }
+            if (!front) {
+                for (int r = 0; r < 3; r++) middle[r] += (at[r] - middle[r]) / (mains + 1);
+                mains++;
+            }
+            int[] pixels = new int[W * H];
+            for (int y = 0; y < H; y++) {
+                for (int x = 0; x < W; x++) {
+                    real.look(x, y, d);
+                    pixels[y * W + x] = plain ? 0xFF606060 : seen(at, d);
+                }
+            }
+            Pano.Frame f = new Pano.Frame(pixels, W, H, focal, yaw, pitch);
+            if (front) {
+                f.camera = 1;
+                f.weight = 0.02;
+            }
+            frames.add(f);
+            truth.add(real);
+        }
+
+        /** Degrees by which picture b is wrongly placed relative to picture a. */
+        double wrong(int a, int b) {
+            double[] got = between(frames.get(a).turn, frames.get(b).turn);
+            double[] real = between(truth.get(a).turn, truth.get(b).turn);
+            double[] d = between(got, real);
+            return Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, (d[0] + d[4] + d[8] - 1) / 2))));
+        }
+
+        private static double[] between(double[] a, double[] b) {
+            double[] out = new double[9];
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) {
+                    for (int k = 0; k < 3; k++) out[3 * i + j] += a[3 * k + i] * b[3 * k + j];
+                }
+            }
+            return out;
+        }
+
+        /**
+         * How far the finished picture is from what was there, in grey levels, around straight
+         * behind where only the selfie camera sees.
+         *
+         * @param level the picture whose placing the whole result is judged from
+         */
+        double behind(Pano.Result r, int level) {
+            // The whole result may be turned a little; that does not matter.
+            double[] a = truth.get(level).turn, b = frames.get(level).turn;
+            double total = 0, perPixel = 2 * Math.PI / r.fullWidth;
+            int count = 0;
+            double[] d = new double[3], w = new double[3];
+            for (int y = 0; y < r.height; y++) {
+                double lat = Math.PI / 2 - (r.top + y + 0.5) * perPixel;
+                if (Math.abs(lat) > Math.toRadians(30)) continue;
+                for (int x = 0; x < r.width; x++) {
+                    double yaw = -Math.PI + (r.left + x + 0.5) * perPixel;
+                    if (Math.abs(yaw) < Math.toRadians(150)) continue;
+                    d[0] = Math.cos(lat) * Math.sin(yaw);
+                    d[1] = Math.sin(lat);
+                    d[2] = Math.cos(lat) * Math.cos(yaw);
+                    for (int i = 0; i < 3; i++) {
+                        w[i] = 0;
+                        for (int j = 0; j < 3; j++) {
+                            for (int k = 0; k < 3; k++) w[i] += a[3 * i + k] * b[3 * j + k] * d[j];
+                        }
+                    }
+                    total += Math.abs((r.pixels[y * r.width + x] & 255) - (seen(middle, w) & 255));
+                    count++;
+                }
+            }
+            return total / count;
+        }
+    }
+
+    private static final double[] PANS = Panorama.plan(MAIN);
+    /** The main picture taken level and nearly straight ahead, to judge the others against. */
+    private static final int LEVEL = PANS.length + PANS.length / 2;
+
+    private static Made sphere(boolean somePlain) {
+        Made made = new Made();
+        for (double tilt : Panorama.ROWS) {
+            for (double pan : PANS) made.add(pan, tilt, false, false);
+        }
+        for (double tilt : Panorama.ROWS) {
+            for (double pan : Panorama.SELFIE) made.add(pan, tilt, true, somePlain && pan > 0 && tilt > -10);
+        }
+        return made;
+    }
+
+    private static double worstSelfie(Made made) {
+        double worst = 0;
+        for (int i = Panorama.ROWS.length * PANS.length; i < made.frames.size(); i++) {
+            worst = Math.max(worst, made.wrong(LEVEL, i));
+        }
+        return worst;
+    }
+
+    @Test
+    public void theSelfieCameraFollowsTheMainOneWhereItHasNothingToGoOn() {
+        // The selfie pictures at one side are plain, like a patio in shadow.
+        Made made = sphere(true);
+        Align.solve(made.frames, () -> { });
+        System.out.printf("plain: worst %.2f degrees%n", worstSelfie(made));
+        assertTrue("selfie picture out by " + worstSelfie(made) + " degrees", worstSelfie(made) < 0.8);
+    }
+
+    @Test
+    public void thePictureBehindMatchesWhatWasThere() {
+        Made made = sphere(false);
+        Pano.Depth depth = Align.solve(made.frames, () -> { });
+        double behind = made.behind(Pano.compose(made.frames, depth, 6144, true, () -> { }), LEVEL);
+        System.out.printf("all textured: worst %.2f degrees, behind differs by %.1f%n", worstSelfie(made), behind);
+        assertTrue("behind differs by " + behind, behind < 2.5);
+    }
+}

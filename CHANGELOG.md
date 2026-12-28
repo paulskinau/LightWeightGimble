@@ -5,6 +5,12 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.6 (2026-12-28)
+
+- 360 photos: behind the phone looked like another picture pasted in, with ghosting and walls
+  seen twice. The selfie camera's pictures are now placed by the main camera's. Tried on made-up
+  pictures only so far
+
 ## 0.5 (2026-12-28)
 
 - 360 photos could show patches or a green cast where one picture had to be darkened

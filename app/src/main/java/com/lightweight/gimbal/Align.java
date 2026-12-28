@@ -90,6 +90,13 @@ final class Align {
     private static final class Rig {
         /** The panning arm and the tilting head in each picture, as rotations. */
         final double[][] arm, head;
+        /**
+         * For each picture from the other camera, the first camera's picture taken from the same
+         * gimbal position, or -1.
+         */
+        final int[] twin;
+        /** How far the other camera is from facing exactly backwards, about its own axes. */
+        final double[] fitted = new double[3];
         /** The end of the arm, then the lens of each camera from there, in metres. */
         final double[] at = new double[9], guess = new double[9];
 
@@ -104,10 +111,28 @@ final class Align {
                 arm[i] = new Pano.Frame(null, 1, 1, 1, pan, 0).turn;
                 head[i] = new Pano.Frame(null, 1, 1, 1, pan, tilt).turn;
             }
+            twin = new int[n];
+            for (int i = 0; i < n; i++) twin[i] = frames.get(i).camera == 0 ? -1 : behind(frames, i);
             // A phone held upright has its cameras well above the middle.
             guess[4] = guess[7] = 0.06;
             System.arraycopy(guess, 0, at, 0, at.length);
             place(frames);
+        }
+
+        /** The first camera's picture looking nearest to straight the other way from picture i. */
+        private static int behind(List<Pano.Frame> frames, int i) {
+            double[] t = frames.get(i).turn;
+            double best = Math.cos(Math.toRadians(10));
+            int found = -1;
+            for (int j = 0; j < frames.size(); j++) {
+                double[] u = frames.get(j).turn;
+                double against = -(t[2] * u[2] + t[5] * u[5] + t[8] * u[8]);
+                if (frames.get(j).camera == 0 && against > best) {
+                    best = against;
+                    found = j;
+                }
+            }
+            return found;
         }
 
         void place(List<Pano.Frame> frames) {
@@ -405,6 +430,12 @@ final class Align {
     }
 
     private static final double DATA = Math.toRadians(0.3), USUAL = 0.8, VARIES = 1.0, NEAREST = 4;
+    // How well the two cameras are fitted to the phone: backwards from each other to about this,
+    // with their lenses about this far apart. Each is held as firmly as this many matches would.
+    private static final double FITTED = Math.toRadians(0.7), APART = 0.02;
+    private static final int AS_MANY_AS = 200;
+    // What the first camera's right, up and ahead are to the other, which faces the other way.
+    private static final double[] MIRROR = { -1, 1, -1 };
 
     /**
      * Turns each picture, moves the lenses and adjusts each camera's focal length and distortion
@@ -413,7 +444,7 @@ final class Align {
      */
     private static void turn(List<Pano.Frame> frames, Rig rig, List<Match> matches) {
         int n = frames.size();
-        int cameras = 2, lenses = 3 * n + 3 * cameras, size = lenses + 9;
+        int cameras = 2, lenses = 3 * n + 3 * cameras, fitted = lenses + 9, size = fitted + 3;
         double[] sigma = { Math.toRadians(2), Math.toRadians(2), Math.toRadians(1) };
         double[] loose = { 0.04, 0.001, 0.04, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05 };
         double[] scale = { 3, 3, 3, 3, 1.5, 1.5, 1.5, 0.8, 0.8, 0.8, 0.4, 0.4, 0.4, 0.3, 0.3, 0.3, 0.3, 0.3 };
@@ -499,12 +530,46 @@ final class Align {
                 m.stiff = stiff;
             }
             // Stay near what the gimbal and the camera said unless the pictures say otherwise.
+            // The other camera is fixed to the same phone, so it is out by just what its twin is,
+            // seen from behind, and by how it is fitted. By itself it has too little to go on:
+            // much of what it sees is dark or plain, and the angle it is out by can be mistaken
+            // for things being close.
             for (int i = 0; i < n; i++) {
                 double[] from = frames.get(i).turned();
-                for (int k = 0; k < 3; k++) {
-                    normal[3 * i + k][3 * i + k] += 1 / sq(sigma[k]);
-                    right[3 * i + k] -= from[k] / sq(sigma[k]);
+                int twin = rig.twin[i];
+                if (twin < 0) {
+                    for (int k = 0; k < 3; k++) {
+                        normal[3 * i + k][3 * i + k] += 1 / sq(sigma[k]);
+                        right[3 * i + k] -= from[k] / sq(sigma[k]);
+                    }
+                    continue;
                 }
+                double[] theirs = frames.get(twin).turned();
+                for (int k = 0; k < 3; k++) {
+                    double off = from[k] - MIRROR[k] * theirs[k] - rig.fitted[k];
+                    double w = AS_MANY_AS / sq(DATA);
+                    int own = 3 * i + k, shared = fitted + k;
+                    normal[own][own] += w;
+                    normal[shared][shared] += w;
+                    normal[own][shared] -= w;
+                    normal[shared][own] -= w;
+                    right[own] -= w * off;
+                    right[shared] += w * off;
+                }
+            }
+            for (int k = 0; k < 3; k++) {
+                double w = AS_MANY_AS / sq(FITTED);
+                normal[fitted + k][fitted + k] += w;
+                right[fitted + k] -= w * rig.fitted[k];
+                double apart = rig.at[6 + k] - rig.at[3 + k];
+                w = AS_MANY_AS / sq(APART);
+                int one = lenses + 3 + k, other = lenses + 6 + k;
+                normal[one][one] += w;
+                normal[other][other] += w;
+                normal[one][other] -= w;
+                normal[other][one] -= w;
+                right[other] -= w * apart;
+                right[one] += w * apart;
             }
             double[] spread = { 0.02, 0.06, 0.03 };
             for (int camera = 0; camera < cameras; camera++) {
@@ -539,6 +604,7 @@ final class Align {
                 for (int k = 0; k < 3; k++) change(f, 3 + k, by[3 * n + 3 * f.camera + k]);
             }
             for (int k = 0; k < 9; k++) rig.at[k] += by[lenses + k];
+            for (int k = 0; k < 3; k++) rig.fitted[k] += by[fitted + k];
             rig.place(frames);
         }
     }
