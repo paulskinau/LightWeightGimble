@@ -36,7 +36,7 @@ final class Gimbal implements GimbalLink.Listener {
     private final Map<Integer, String> lastPayload = new HashMap<>();
     private final Set<String> heard = new HashSet<>();
     private final Set<Integer> seenKinds = new HashSet<>();
-    private long lastAttitude, attitudeAt;
+    private long lastAttitude, attitudeAt, recenterAsked;   // recenterAsked is 0 unless waiting
     // Signs match move(): turning right and tilting up count upwards.
     private final Angle pan = new Angle(), tilt = new Angle();
     private BluetoothLeScanner scanner;
@@ -81,6 +81,7 @@ final class Gimbal implements GimbalLink.Listener {
         yaw = Math.round(yawDeg * 10);
         pitch = Math.round(pitchDeg * 10);
         boolean want = yaw != 0 || pitch != 0;
+        if (want) recenterAsked = 0; // steering takes over
         if (want && !moving) {
             moving = true;
             drive.run();
@@ -100,9 +101,10 @@ final class Gimbal implements GimbalLink.Listener {
         return new double[] { pan.degrees, tilt.degrees, attitudeAt };
     }
 
+    /** Takes effect on the next attitude report: the right command depends on a fresh angle. */
     void recenter() {
         move(0, 0);
-        link.send(frame(Duml.ID_ANGLE, Duml.recenter(tilt.degrees)));
+        recenterAsked = SystemClock.elapsedRealtime();
     }
 
     /** Diagnostics: "sender receiver type set id payload..." in hex. */
@@ -237,7 +239,7 @@ final class Gimbal implements GimbalLink.Listener {
             attitudeAt = 0;
             pan.reset();
             tilt.reset();
-            tilt.degrees = 0;
+            recenterAsked = 0;
             main.removeCallbacks(drive);
             main.removeCallbacks(timeout);
             main.postDelayed(search, 1_000);
@@ -260,6 +262,11 @@ final class Gimbal implements GimbalLink.Listener {
                 pan.update((short) Duml.u16(p, 4) / 10.0);
                 tilt.update(-(short) Duml.u16(p, 0) / 10.0); // the gimbal counts downwards as positive
                 attitudeAt = SystemClock.elapsedRealtime();
+                // Not a report from just as the movement was stopping.
+                if (recenterAsked != 0 && attitudeAt - recenterAsked >= 300) {
+                    recenterAsked = 0;
+                    link.send(frame(Duml.ID_ANGLE, Duml.recenter((short) Duml.u16(p, 0))));
+                }
             }
             if (f.set == Duml.SET_GIMBAL && f.id == Duml.ID_ATTITUDE && p.length >= 6
                     && SystemClock.elapsedRealtime() - lastAttitude >= 500) {

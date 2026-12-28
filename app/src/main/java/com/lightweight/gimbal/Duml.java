@@ -63,11 +63,15 @@ final class Duml {
     static byte[] speed(int yaw, int pitch, int time) { return move(yaw, 0, pitch, 0x80, time); }
 
     /**
-     * @param tilt the tilt the gimbal reports now, in degrees. It can read either 0 or 180 when
-     *             level, and asking for the wrong one drives the tilt to the end of its travel.
+     * Level tilt can read as 0 or as 180 degrees. The gimbal does not treat +180 and -180 as the
+     * same place: it turns the long way round and jams at the end of its travel. So the target
+     * takes the sign of the reading, and stops 1 degree short so the sign cannot flip at rest.
+     *
+     * @param now the tilt field of the latest attitude report, in 0.1 deg
      */
-    static byte[] recenter(double tilt) {
-        return move(0, 0, Math.abs(Angle.wrap(tilt)) > 90 ? 1800 : 0, 0x05, 10);
+    static byte[] recenter(int now) {
+        int level = Math.abs(now) <= 900 ? 0 : now < 0 ? -1790 : 1790;
+        return move(0, 0, level, 0x05, 10);
     }
 
     /** Reassembles frames from notifications, which may split or join them. */

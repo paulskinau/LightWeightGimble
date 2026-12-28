@@ -15,13 +15,14 @@ public class DumlTest {
                 Duml.hex(Arrays.copyOf(f, f.length - 2)));
     }
 
-    @Test public void recenterAimsForTheNearerLevel() {
-        String zero = "00 00 00 00 00 00 05 0a", half = "00 00 00 00 08 07 05 0a";
-        assertEquals(zero, Duml.hex(Duml.recenter(36)));
-        assertEquals(zero, Duml.hex(Duml.recenter(-50)));
-        assertEquals(half, Duml.hex(Duml.recenter(178)));
-        assertEquals(half, Duml.hex(Duml.recenter(-131)));
-        assertEquals(half, Duml.hex(Duml.recenter(216))); // followed past the wrap
+    @Test public void recenterAimsForTheLevelOnTheSameSide() {
+        String zero = "00 00 00 00 00 00 05 0a";
+        String plus = "00 00 00 00 fe 06 05 0a", minus = "00 00 00 00 02 f9 05 0a";
+        assertEquals(zero, Duml.hex(Duml.recenter(360)));
+        assertEquals(zero, Duml.hex(Duml.recenter(-500)));
+        assertEquals(plus, Duml.hex(Duml.recenter(1601)));
+        assertEquals(minus, Duml.hex(Duml.recenter(-1603)));
+        assertEquals(minus, Duml.hex(Duml.recenter(-1311)));
     }
 
     @Test public void movePayloadIsLittleEndianAndSigned() {
