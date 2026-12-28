@@ -1,0 +1,53 @@
+# Changes
+
+Every photo and video says which app made it, for example
+`Gimbal Camera 0.2.34 (main 0123456789)`: release 0.2, the 34th commit, branch `main`, commit
+`0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
+`python tools/which-version.py <file>`.
+
+## 0.3 (2026-12-28)
+
+- A build with uncommitted work was not marked `+changes`
+- Trimming a video that named no version made it look recorded by the trimming build
+- Version lookup: said nothing was newer when it could not check; missed the trimming build
+
+## 0.2 (2026-12-28)
+
+- Photos and videos record the version, branch and commit of the app. Trimmed videos keep the
+  version that recorded them.
+
+## 0.1
+
+Files from these builds only say `Gimbal Camera 0.1`, so only their date tells them apart, and
+roughly: a build was often on the phone a while before its commit. Times are those of the commits.
+
+### 2026-12-28
+
+- The first 360 photo after opening the app counted down only 5 s (ebede65)
+- Lifting a dark 360 photo could change the hue of strong colours (ebede65)
+- Joystick, tracking and motion timelapse did nothing past 95 degrees of pan (d0241e9, fab8405)
+- Dark 360 photos have their shadows lifted; 10 s countdown for all-around (d0241e9)
+- 360 photos: blocked gimbal looping, long way round from exactly level, black notches in strips,
+  video quality changing afterwards, stitching running on after the screen restarted (dc9d1f1)
+- 360 photos had doubled text and selfie-camera areas far too bright (61fe77d)
+- 360 photos covered only a thin band; now a full sphere, or a strip if chosen (6825ed7)
+- 360 photo failed with "the gimbal did not reach the next picture" (4a87c75)
+- 360 progress large enough to read across the room; red button stops it (a83afc2)
+- Problems found in code review (1b15545)
+- Double press of the trigger recentres (9fa7337)
+- Recenter tipped the phone or jammed the tilt (db35e3f, 3bc223c)
+- 360 photo mode added (86ac47d)
+
+### 2026-12-27
+
+- Motion timelapse gave up right after starting (5dc6ec9)
+- Motion timelapse; labels in landscape (44f3e01)
+- Gallery, file metadata, ultra-wide lens, stabilisation (4b0b126)
+- Settings, button guide, portrait mode, icon, gimbal buttons (21b57bc, c55d73a, 642b0e6)
+- First version (4130d04)
+
+## Known limits
+
+- 360 photos: anything moving, or very close, can show at the joins; the patch the gimbal hides is
+  filled with soft colour.
+- 360 photos take their exposure from what is ahead at the start.

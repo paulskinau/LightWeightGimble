@@ -82,4 +82,33 @@ public class MetaTest {
         assertEquals(out.length - mdat.length, find(out, "mdat"));
         find(out, "free");
     }
+
+    @Test
+    public void videoSaysWhatMadeIt() throws IOException {
+        File f = File.createTempFile("made", ".mp4");
+        f.deleteOnExit();
+        Files.write(f.toPath(), box("moov", box("mvhd", new byte[100])));
+        try (RandomAccessFile file = new RandomAccessFile(f, "rw")) {
+            assertNull(Mp4Meta.software(file.getChannel()));
+            String name = "Gimbal Camera 0.2.9 (main 0123456789)";
+            assertTrue(Mp4Meta.write(file.getChannel(), file.getChannel(), "make", "model", name, 0));
+            assertEquals(name, Mp4Meta.software(file.getChannel()));
+        }
+    }
+
+    @Test
+    public void aTrimmedCopyKeepsWhoRecordedIt() {
+        assertEquals("unknown; trimmed by new", Meta.trimmed(null, "new"));
+        assertEquals("old; trimmed by new", Meta.trimmed("old", "new"));
+        assertEquals("old; trimmed by newer", Meta.trimmed("old; trimmed by new", "newer"));
+    }
+
+    @Test
+    public void theChangeLogCoversThisVersion() throws IOException {
+        // Tests run in the app directory.
+        String build = new String(Files.readAllBytes(new File("build.gradle").toPath()), StandardCharsets.UTF_8);
+        String log = new String(Files.readAllBytes(new File("../CHANGELOG.md").toPath()), StandardCharsets.UTF_8);
+        String release = build.split("def appVersion = '")[1].split("'")[0];
+        assertEquals("the newest entry in CHANGELOG.md", release, log.split("\n## ")[1].split("\\s")[0]);
+    }
 }

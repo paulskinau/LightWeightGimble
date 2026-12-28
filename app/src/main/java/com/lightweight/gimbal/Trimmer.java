@@ -38,7 +38,7 @@ final class Trimmer {
             try (ParcelFileDescriptor out = resolver.openFileDescriptor(copy, "w")) {
                 filmed = write(context, source, out, fromUs, toUs);
             }
-            Meta.video(context, copy, filmed);
+            Meta.video(context, copy, filmed, Meta.trimmed(Meta.recordedBy(context, source), Meta.software(context)));
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             resolver.update(copy, values, null, null);

@@ -1,5 +1,33 @@
 plugins { id 'com.android.application' }
 
+// Raise this with every change that reaches the app, and describe it in CHANGELOG.md.
+def appVersion = '0.3'
+
+// Which source is being built, so that any photo or video can be traced back to it.
+def git = { String... args ->
+    try {
+        def run = providers.exec {
+            commandLine(['git'] + args.toList())
+            ignoreExitValue = true
+        }
+        run.result.get().exitValue == 0 ? run.standardOutput.asText.get().trim() : null
+    } catch (Exception e) {
+        null // no git here
+    }
+}
+def commit = git('rev-parse', '--short=10', 'HEAD')
+def source = 'source unknown'
+// Paths from the top of the repository, wherever git is run from.
+def changed = git('status', '--porcelain', '--', ':/app', ':/build.gradle', ':/settings.gradle',
+        ':/gradle.properties', ':/gradle')
+// Without the answer it cannot be called clean.
+if (commit != null && changed != null) {
+    def branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+    // Changes not yet committed cannot be traced exactly, so say that there are some.
+    source = "${branch} ${commit}${changed ? ' +changes' : ''}"
+}
+def build = git('rev-list', '--count', 'HEAD') ?: '0'
+
 android {
     namespace 'com.lightweight.gimbal'
     compileSdk 36
@@ -8,7 +36,7 @@ android {
         minSdk 31          // Android 12: the Moto G82 5G shipped with it
         targetSdk 36
         versionCode 1
-        versionName '0.1'
+        versionName "${appVersion}.${build} (${source})"
     }
     buildTypes {
         release {
@@ -24,6 +52,9 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Files a test reads, so that changing one runs the tests again.
+tasks.withType(Test).configureEach { inputs.files('build.gradle', '../CHANGELOG.md') }
 
 // No runtime dependencies on purpose. JUnit is only for tests on the PC.
 dependencies { testImplementation 'junit:junit:4.13.2' }

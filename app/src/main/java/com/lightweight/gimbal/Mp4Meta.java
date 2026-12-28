@@ -12,6 +12,36 @@ import java.nio.charset.StandardCharsets;
 final class Mp4Meta {
     private static final long EPOCH_1904 = 2_082_844_800L;
 
+    /** The name of the app that wrote the file, as written by write(), or null. */
+    static String software(FileChannel in) throws IOException {
+        long end = in.size();
+        for (long at = 0; at + 8 <= end; ) {
+            ByteBuffer head = read(in, at, 8);
+            long size = head.getInt(0) & 0xffffffffL;
+            if (size == 1) size = read(in, at + 8, 8).getLong(0);
+            if (size < 8) return null;
+            if (head.getInt(4) == code("moov")) return find(read(in, at, (int) size), 8, (int) size);
+            at += size;
+        }
+        return null;
+    }
+
+    private static String find(ByteBuffer box, int from, int to) {
+        for (int p = from; p + 8 <= to; ) {
+            int size = box.getInt(p), type = box.getInt(p + 4);
+            if (size < 8 || p + size > to) return null;
+            if (type == code("udta")) {
+                String found = find(box, p + 8, p + size);
+                if (found != null) return found;
+            } else if (type == code("\u00a9swr") && size >= 12) {
+                int length = Math.min(box.getShort(p + 8) & 0xffff, size - 12);
+                return new String(box.array(), p + 12, length, StandardCharsets.UTF_8);
+            }
+            p += size;
+        }
+        return null;
+    }
+
     /**
      * @param in and out channels on the same file
      * @param created when it was filmed, in ms since 1970, or 0 to leave the dates alone
