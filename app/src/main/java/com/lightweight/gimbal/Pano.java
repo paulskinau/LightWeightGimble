@@ -404,6 +404,31 @@ final class Pano {
         return seen >= width * 0.97;
     }
 
+    /**
+     * Lifts the shadows of a mostly dark picture, such as a room beside the bright screen that
+     * set the exposure. Black stays black and white stays white, so nothing washes out.
+     */
+    static void brighten(int[] pixels) {
+        int[] count = new int[256];
+        for (int p : pixels) count[light(p)]++;
+        int middle = 0;
+        for (int below = count[0]; below <= pixels.length / 2; below += count[middle]) middle++;
+        double m = Math.max(1, middle) / 255.0, wanted = 0.25;
+        if (m >= wanted) return;
+        // The curve x(1 + a(1 - x)^4) lifts dark tones and hardly touches the rest.
+        double a = Math.min(2, (wanted / m - 1) / Math.pow(1 - m, 4));
+        double[] gain = new double[256];
+        for (int i = 0; i < 256; i++) gain[i] = 1 + a * Math.pow(1 - i / 255.0, 4);
+        for (int i = 0; i < pixels.length; i++) {
+            int p = pixels[i];
+            double g = gain[light(p)];
+            pixels[i] = p & 0xFF000000 | Math.min(255, (int) ((p >> 16 & 255) * g + 0.5)) << 16
+                    | Math.min(255, (int) ((p >> 8 & 255) * g + 0.5)) << 8 | Math.min(255, (int) ((p & 255) * g + 0.5));
+        }
+    }
+
+    private static int light(int p) { return ((p >> 16 & 255) * 2 + (p >> 8 & 255) * 5 + (p & 255)) >> 3; }
+
     /** The JPEG with the XMP block that tells viewers it is a panorama to look around in. */
     static byte[] tag(byte[] jpeg, Result r) {
         String xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"

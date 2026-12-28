@@ -446,7 +446,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             message("Connect the gimbal first");
         } else {
             setTracking(false);
-            countdown = COUNTDOWN;
+            // Longer for the whole sphere: there is nowhere in sight of either camera to stay.
+            countdown = panoAll ? COUNTDOWN * 2 : COUNTDOWN;
             styleShutter();
             countDown.run();
         }
@@ -456,7 +457,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         @Override
         public void run() {
             panoCard.beep(ToneGenerator.TONE_PROP_BEEP);
-            panoCard.show(PanoCard.WAIT, "GET CLEAR", String.valueOf(countdown), "Red button stops", -1);
+            panoCard.show(PanoCard.WAIT, "GET CLEAR", String.valueOf(countdown),
+                    panoAll ? "Behind the phone too\nRed button stops" : "Red button stops", -1);
             // countdown stays above 0 through its last second, so that the button still stops it.
             if (countdown > 1) {
                 countdown--;

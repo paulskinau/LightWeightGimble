@@ -605,6 +605,7 @@ final class Camera {
                         + (System.currentTimeMillis() - started) + " ms: " + r.width + "x" + r.height);
                 frames.clear();
                 check(stop);
+                Pano.brighten(r.pixels);
                 Bitmap bitmap = Bitmap.createBitmap(r.pixels, r.width, r.height, Bitmap.Config.ARGB_8888);
                 r.pixels = null;
                 ByteArrayOutputStream jpeg = new ByteArrayOutputStream();

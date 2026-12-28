@@ -114,6 +114,18 @@ public class PanoTest {
     }
 
     @Test
+    public void liftsOnlyADarkPicture() {
+        int[] dark = { 0xFF000000, 0xFF202020, 0xFF202020, 0xFF202020, 0xFFFFFFFF };
+        Pano.brighten(dark);
+        assertEquals(0xFF000000, dark[0]);
+        assertEquals(0xFFFFFFFF, dark[4]);
+        assertTrue((dark[1] & 255) > 48 && (dark[1] & 255) <= 96);
+        int[] fine = { 0xFF808080, 0xFF808080, 0xFF101010 };
+        Pano.brighten(fine);
+        assertEquals(0xFF101010, fine[2]);
+    }
+
+    @Test
     public void marksTheJpegAsA360Photo() {
         Pano.Result r = new Pano.Result();
         r.fullWidth = 4000;
