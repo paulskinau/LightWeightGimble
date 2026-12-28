@@ -33,6 +33,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * The camera screen. It stays in portrait and turns its labels as the phone turns,
@@ -44,8 +45,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
-    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3, MOTION = 4;
-    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE", "MOTION" };
+    private static final int PHOTO = 0, PORTRAIT = 1, VIDEO = 2, TIMELAPSE = 3, MOTION = 4, PANO = 5;
+    private static final String[] MODES = { "PHOTO", "PORTRAIT", "VIDEO", "TIMELAPSE", "MOTION", "360" };
     private static final int[] MOTION_SECONDS = { 30, 60, 300, 600, 1800 };
     private static final String[] MOTION_LENGTHS = { "30 sec", "1 min", "5 min", "10 min", "30 min" };
     private static final int[] SPEEDS = { 15, 30, 60 };
@@ -63,6 +64,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             modeButton, shutter, lightButton, gridButton, recenterButton, startButton, endButton;
     private LinearLayout motionRow;
     private Motion motion;
+    private Panorama panorama;
+    private boolean stitching, wideBefore;
+    private int panoTurn;
+    private double panoFocal;
     private double[] motionStart, motionEnd;
     private int motionLength = 1;
     private TextView wideButton;
@@ -81,6 +86,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         invertTilt = prefs.getBoolean("invertTilt", false);
         meta = new Meta(this, prefs);
         motion = new Motion(main, motionHost);
+        panorama = new Panorama(main, panoHost);
         camera = new Camera(this, main, this, meta);
         camera.stabilise = prefs.getBoolean("stabilise", true);
         gimbal = new Gimbal(this, main, this::showStatus);
@@ -177,6 +183,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             mark((TextView) v, camera.torch);
         });
         chip(top, "Gallery", v -> {
+            panorama.cancel("360 photo stopped");
             if (camera.recording) {
                 message("Stop recording first");
                 return;
@@ -256,6 +263,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         });
         recenterButton = action(row, "Recenter", v -> {
             motion.cancel("Motion timelapse stopped");
+            panorama.cancel("360 photo stopped");
             gimbal.recenter();
         });
         shutter = new TextView(this);
@@ -310,7 +318,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void styleShutter() {
         GradientDrawable d = new GradientDrawable();
         d.setStroke(dp(4), Color.WHITE);
-        d.setColor(mode == PHOTO || mode == PORTRAIT ? Color.WHITE : 0xFFE53935);
+        d.setColor(mode == PHOTO || mode == PORTRAIT || mode == PANO ? Color.WHITE : 0xFFE53935);
         d.setCornerRadius(camera.recording ? dp(14) : dp(36));
         shutter.setBackground(d);
     }
@@ -331,6 +339,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         // The gimbal's idea of straight ahead may differ after reconnecting.
         if (!gimbal.ready) {
             motion.cancel("Lost the gimbal");
+            panorama.cancel("Lost the gimbal");
             clearPoints();
         }
         status.setText(gimbal.ready
@@ -343,12 +352,16 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private void setMode(int next) {
         motion.cancel("Motion timelapse stopped");
+        panorama.cancel("360 photo stopped");
+        boolean leavingPano = mode == PANO && next != PANO;
         // Skip portrait on phones that do not offer it.
         if (next == PORTRAIT && camera.portraitId() == null) next = VIDEO;
         mode = next;
         motionRow.setVisibility(mode == MOTION ? View.VISIBLE : View.GONE);
         modeButton.setText(MODES[mode]);
         styleShutter();
+        if (mode == PANO) enterPano();
+        else if (leavingPano) lens(wideBefore);
         boolean portrait = mode == PORTRAIT;
         if (camera.portrait == portrait) return;
         camera.portrait = portrait;
@@ -363,6 +376,75 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         drive(0, 0);
         openCamera();
     }
+
+    // ---- 360 photo ----
+
+    /** The rear camera, on its widest lens so that fewer pictures are needed. */
+    private void enterPano() {
+        setTracking(false);
+        wideBefore = camera.wide;
+        if (camera.front) message("360 uses the rear camera");
+        lens(camera.wideId() != null);
+    }
+
+    /** Puts the rear camera on the given lens, unzoomed. */
+    private void lens(boolean wide) {
+        if (!camera.front && camera.wide == wide && camera.zoom == 1) return;
+        camera.front = false;
+        camera.wide = wide;
+        camera.zoom = 1;
+        mark(wideButton, wide);
+        showZoom();
+        overlay.face(-1, -1);
+        drive(0, 0);
+        openCamera();
+    }
+
+    private void panoShutter() {
+        double view = camera.viewAcross();
+        if (panorama.running()) {
+            panorama.cancel("360 photo stopped");
+        } else if (stitching) {
+            message("Still stitching the last one");
+        } else if (gimbal.angles() == null) {
+            message("Connect the gimbal first");
+        } else if (view > 0) {
+            setTracking(false);
+            gimbal.move(0, 0);
+            panoTurn = camera.turn();
+            panoFocal = camera.focalPixels();
+            camera.locked = true;
+            camera.apply();
+            panorama.start(view);
+        }
+    }
+
+    private final Panorama.Host panoHost = new Panorama.Host() {
+        @Override public double[] angles() { return gimbal.angles(); }
+        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
+        @Override public void recenter() { gimbal.recenter(); }
+        @Override public void shoot(Consumer<byte[]> result) { camera.grab(result); }
+
+        @Override
+        public void progress(int shot, int of) {
+            clock.setTextColor(Color.WHITE);
+            clock.setText("360 " + shot + "/" + of);
+        }
+
+        @Override
+        public void done(List<Panorama.Shot> shots, String text) {
+            camera.locked = false;
+            camera.apply();
+            message(text);
+            stitching = shots != null;
+            clock.setText(stitching ? "Stitching" : "");
+            if (!stitching) return;
+            camera.savePanorama(shots, panoTurn, panoFocal, () -> {
+                stitching = false;
+                if ("Stitching".contentEquals(clock.getText())) clock.setText("");
+            });
+        }
+    };
 
     // ---- motion timelapse ----
 
@@ -428,6 +510,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             motionShutter();
             return;
         }
+        if (mode == PANO) {
+            panoShutter();
+            return;
+        }
         if (mode == PORTRAIT) {
             if (preview.isAvailable()) camera.savePreview(preview.getBitmap(1080, 1920));
             return; // a still, so do not fall through to recording
@@ -471,6 +557,10 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             message("Portrait uses the rear camera");
             return;
         }
+        if (mode == PANO) {
+            message("360 uses the rear camera");
+            return;
+        }
         camera.front = !camera.front;
         wideOff();
         camera.zoom = 1;
@@ -489,6 +579,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void setZoom(float z) {
+        if (mode == PANO) return; // the pictures are planned for the whole lens
         camera.zoom = Math.max(1, Math.min(z, camera.maxZoom()));
         showZoom();
         camera.apply();
@@ -500,7 +591,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     /** Switches the ultra-wide lens on or off. Only this button does; zooming never changes lens. */
     private void toggleWide() {
-        if (camera.recording || !preview.isAvailable()) return;
+        if (camera.recording || panorama.running() || !preview.isAvailable()) return;
         if (camera.front || camera.portrait) {
             message("Wide uses the rear camera, outside portrait mode");
             return;
@@ -579,11 +670,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     }
 
     private void drive(float yaw, float pitch) {
-        if (motion.running()) return; // the timelapse is steering
+        if (motion.running() || panorama.running()) return; // the timelapse or 360 photo is steering
         gimbal.move(invertPan ? -yaw : yaw, invertTilt ? -pitch : pitch);
     }
 
     private void setTracking(boolean on) {
+        if (on && panorama.running()) return;
         tracking = on;
         mark(trackButton, on);
         if (!on) {
@@ -689,6 +781,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     @Override
     protected void onPause() {
         orientation.disable();
+        panorama.cancel("360 photo stopped"); // while the gimbal can still be told to stop
         setTracking(false);
         gimbal.stop();
         camera.close();

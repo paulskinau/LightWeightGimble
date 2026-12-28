@@ -1,0 +1,112 @@
+package com.lightweight.gimbal;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+public class PanoTest {
+    /** A made-up surrounding with detail in every direction. */
+    private static int scene(double yaw, double lat) {
+        double v = 128 + 50 * Math.sin(7 * yaw) * Math.cos(9 * lat) + 40 * Math.sin(17 * yaw + 13 * lat)
+                + 30 * Math.cos(29 * yaw - 23 * lat);
+        int g = (int) Math.max(0, Math.min(255, v));
+        return 0xFF000000 | g << 16 | g << 8 | g;
+    }
+
+    /** What a camera pointing that way would see of it. */
+    private static int[] picture(int w, int h, double focal, double yaw, double pitch) {
+        int[] out = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                double right = (x - (w - 1) / 2.0) / focal, up = ((h - 1) / 2.0 - y) / focal;
+                double level = Math.cos(pitch) - up * Math.sin(pitch);
+                double rise = Math.sin(pitch) + up * Math.cos(pitch);
+                out[y * w + x] = scene(yaw + Math.atan2(right, level), Math.atan2(rise, Math.hypot(right, level)));
+            }
+        }
+        return out;
+    }
+
+    /** Frames really taken at the planned angles, but labelled with angles that are off by a bit. */
+    private static List<Pano.Frame> frames(double pitch, double error) {
+        List<Pano.Frame> out = new ArrayList<>();
+        int i = 0;
+        for (double pan : Panorama.plan(80)) {
+            double focal = 150 / Math.tan(Math.toRadians(40));
+            double off = Math.toRadians(i++ % 2 == 0 ? error : -error);
+            out.add(new Pano.Frame(picture(300, 400, focal, Math.toRadians(pan), pitch), 300, 400, focal,
+                    Math.toRadians(pan) + off, pitch));
+        }
+        return out;
+    }
+
+    private static double meanError(Pano.Result r) {
+        double total = 0, perPixel = 2 * Math.PI / r.fullWidth;
+        for (int y = 0; y < r.height; y++) {
+            for (int x = 0; x < r.width; x++) {
+                double yaw = -Math.PI + (r.left + x + 0.5) * perPixel;
+                double lat = Math.PI / 2 - (r.top + y + 0.5) * perPixel;
+                total += Math.abs((r.pixels[y * r.width + x] & 255) - (scene(yaw, lat) & 255));
+            }
+        }
+        return total / (r.width * r.height);
+    }
+
+    @Test
+    public void planFitsTheGimbalAndLeavesNoGap() {
+        for (double view : new double[] { 45, 55, 80, 100 }) {
+            double[] p = Panorama.plan(view);
+            assertTrue(p[p.length - 1] - p[0] <= 320 + 1e-9);
+            assertTrue("round the back " + view, 360 - (p[p.length - 1] - p[0]) < view - 4);
+            assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
+        }
+    }
+
+    @Test
+    public void stitchesAFullTurn() {
+        Pano.Result r = Pano.compose(frames(0, 0), 6144);
+        assertEquals(r.fullWidth, r.width);
+        assertEquals(0, r.left);
+        assertTrue(r.height > r.width / 8);
+        assertTrue("error " + meanError(r), meanError(r) < 4);
+    }
+
+    @Test
+    public void matchingCorrectsTheGimbalsAngles() {
+        double pitch = Math.toRadians(10);
+        List<Pano.Frame> frames = frames(pitch, 1.5);
+        double before = meanError(Pano.compose(frames, 6144));
+        Pano.refine(frames);
+        // The whole picture may end up turned by the first frame's own error, so allow for that.
+        double turned = frames.get(0).yaw - Math.toRadians(Panorama.plan(80)[0]);
+        for (Pano.Frame f : frames) f.yaw -= turned;
+        double after = meanError(Pano.compose(frames, 6144));
+        assertTrue(before + " then " + after, after < 6 && after < before / 2);
+    }
+
+    @Test
+    public void aPartTurnIsCroppedToWhatWasSeen() {
+        Pano.Result r = Pano.compose(frames(0, 0).subList(0, 3), 6144);
+        assertTrue(r.width < r.fullWidth * 3 / 4);
+        assertTrue(meanError(r) < 4);
+    }
+
+    @Test
+    public void marksTheJpegAsA360Photo() {
+        Pano.Result r = new Pano.Result();
+        r.fullWidth = 4000;
+        byte[] jpeg = { (byte) 0xFF, (byte) 0xD8, 1, 2, 3 };
+        byte[] out = Pano.tag(jpeg, r);
+        int length = (out[4] & 255) << 8 | out[5] & 255;
+        assertArrayEquals(new byte[] { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE1 },
+                java.util.Arrays.copyOf(out, 4));
+        assertArrayEquals(new byte[] { 1, 2, 3 }, java.util.Arrays.copyOfRange(out, 4 + length, out.length));
+        assertTrue(new String(out, StandardCharsets.UTF_8).contains("FullPanoWidthPixels=\"4000\""));
+    }
+}

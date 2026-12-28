@@ -20,6 +20,12 @@ Plain Java, no third-party libraries.
 - "Wide" switches to the ultra-wide lens where the phone offers one; zooming never changes lens
 - Motion timelapse: aim and tap "Set start" and "Set end", pick 30 s to 30 min, press the shutter.
   The gimbal goes to the start and creeps to the end while recording (played back 10x faster)
+- 360 photo: choose the 360 mode, aim at the height you want and press the shutter. The gimbal
+  recentres, turns through its pan range taking 7 or so stills with exposure locked, and the phone
+  stitches them into one equirectangular JPEG that viewers such as Google Photos can look around
+  in. It is a single band all the way round, not the sky and floor. Uses the ultra-wide lens where
+  there is one. Put the gimbal on a tripod or set it down: moving it, or things close by, shows up
+  at the joins
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 
