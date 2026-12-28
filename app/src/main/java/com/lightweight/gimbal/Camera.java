@@ -523,15 +523,16 @@ final class Camera {
 
     // Long side of each picture as stitched, and the widest the 360 photo may be.
     private static final int PIECE = 2048, WIDEST = 6144;
+    // A whole sphere takes three times the pictures, so smaller ones, to fit in memory.
+    private static final int SPHERE_PIECE = 1792, SPHERE_WIDEST = 5120;
 
     /**
      * Stitches and saves a 360 photo in the background.
      *
-     * @param turn and focal as they were when the pictures were taken
      * @param stop set to give up; nothing is then saved
      * @param finished told on the main thread whether the photo was saved
      */
-    void savePanorama(List<Panorama.Shot> shots, int turn, double focal, AtomicBoolean stop,
+    void savePanorama(List<Panorama.Shot> shots, boolean sphere, AtomicBoolean stop,
             Consumer<Boolean> finished) {
         Location where = meta.location();
         io.post(() -> {
@@ -541,12 +542,26 @@ final class Camera {
                 List<Pano.Frame> frames = new ArrayList<>();
                 for (Panorama.Shot s : shots) {
                     check(stop);
-                    frames.add(frame(s, turn, focal));
+                    frames.add(frame(s, sphere ? SPHERE_PIECE : PIECE));
                 }
                 check(stop);
-                Pano.refine(frames);
+                // The shots come sorted by row, then from left to right.
+                for (int from = 0, to = 1; to <= shots.size(); to++) {
+                    if (to == shots.size() || shots.get(to).row != shots.get(from).row) {
+                        Pano.refineRow(frames.subList(from, to));
+                        from = to;
+                    }
+                }
+                // The selfie camera's pictures: matched to the main one, and used only to fill in.
+                List<Pano.Frame> main = new ArrayList<>(), selfies = new ArrayList<>();
+                for (int i = 0; i < shots.size(); i++) (shots.get(i).front ? selfies : main).add(frames.get(i));
+                for (Pano.Frame f : selfies) {
+                    check(stop);
+                    Pano.match(f, main);
+                    f.weight = 0.001;
+                }
                 check(stop);
-                Pano.Result r = Pano.compose(frames, WIDEST);
+                Pano.Result r = Pano.compose(frames, sphere ? SPHERE_WIDEST : WIDEST, sphere);
                 frames.clear();
                 check(stop);
                 Bitmap bitmap = Bitmap.createBitmap(r.pixels, r.width, r.height, Bitmap.Config.ARGB_8888);
@@ -574,23 +589,23 @@ final class Camera {
         if (stop.get()) throw new IllegalStateException("Stopped");
     }
 
-    private static Pano.Frame frame(Panorama.Shot s, int turn, double focal) throws IOException {
+    private static Pano.Frame frame(Panorama.Shot s, int piece) throws IOException {
         int[] full = new int[1];
         Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(s.jpeg)), (d, info, source) -> {
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             int w = info.getSize().getWidth(), h = info.getSize().getHeight();
             full[0] = Math.max(w, h);
-            double scale = Math.min(1, (double) PIECE / full[0]);
+            double scale = Math.min(1, (double) piece / full[0]);
             d.setTargetSize((int) Math.round(w * scale), (int) Math.round(h * scale));
         });
         double scale = (double) Math.max(b.getWidth(), b.getHeight()) / full[0];
         Matrix m = new Matrix();
-        m.postRotate(turn);
+        m.postRotate(s.turn);
         b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
         int[] pixels = new int[b.getWidth() * b.getHeight()];
         b.getPixels(pixels, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
-        return new Pano.Frame(pixels, b.getWidth(), b.getHeight(), focal * scale,
-                Math.toRadians(s.pan), Math.toRadians(s.tilt));
+        return new Pano.Frame(pixels, b.getWidth(), b.getHeight(), s.focal * scale,
+                Math.toRadians(s.front ? s.pan + 180 : s.pan), Math.toRadians(s.front ? -s.tilt : s.tilt));
     }
 
     // ---- video ----

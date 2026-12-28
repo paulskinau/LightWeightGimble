@@ -29,6 +29,12 @@ public class DumlTest {
         assertEquals("50 fb 00 00 00 00 0d 0a", Duml.hex(Duml.pan(-1200, 10)));
     }
 
+    @Test public void aimTiltsOnTheRightSideOfLevel() {
+        assertEquals("00 00 00 00 82 05 05 0a", Duml.hex(Duml.aim(0, 390, 1780, 10)));   // +141.0
+        assertEquals("00 00 00 00 b0 fa 05 0a", Duml.hex(Duml.aim(0, -440, -1780, 10))); // -136.0
+        assertEquals("00 00 00 00 7a fe 05 0a", Duml.hex(Duml.aim(0, 390, 5, 10)));      // level reads 0
+    }
+
     @Test public void movePayloadIsLittleEndianAndSigned() {
         assertEquals("9c ff 00 00 c8 00 80 03", Duml.hex(Duml.speed(-100, 200, 3)));
     }

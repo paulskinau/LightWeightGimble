@@ -2,6 +2,7 @@ package com.lightweight.gimbal;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.IntStream;
 
 /**
  * Stitches stills taken while panning into one equirectangular picture, the usual form of a
@@ -14,6 +15,9 @@ final class Pano {
         /** Focal length in pixels of this image. */
         final double focal;
         double yaw, pitch;
+
+        /** How much to use it where others saw the same thing. */
+        double weight = 1;
 
         Frame(int[] pixels, int width, int height, double focal, double yaw, double pitch) {
             this.pixels = pixels;
@@ -212,82 +216,95 @@ final class Pano {
     // ---- composing ----
 
     /**
-     * Draws the frames, in order of increasing yaw, into a picture whose middle faces yaw 0.
-     * It is cropped to the band of height that every direction has.
+     * Draws the frames into an equirectangular picture whose middle faces yaw 0, blending where
+     * they overlap. Every part that any frame saw is kept.
+     *
+     * @param sphere the whole 360 by 180 degrees, dark where nothing was seen; otherwise cropped
+     *               to the band the frames cover
      */
-    static Result compose(List<Frame> frames, int maxWidth) {
+    static Result compose(List<Frame> frames, int maxWidth, boolean sphere) {
         int n = frames.size();
-        Frame first = frames.get(0), last = frames.get(n - 1);
-        boolean closed = closes(frames);
-        int fullWidth = (int) Math.min(maxWidth, Math.round(TURN * first.focal)) & ~1;
+        double focal = frames.get(0).focal;
+        int fullWidth = (int) Math.min(maxWidth, Math.round(TURN * focal)) & ~1;
+        int fullHeight = fullWidth / 2;
         double perPixel = TURN / fullWidth;
 
-        double start, end;
-        if (closed) {
-            start = -Math.PI;
-            end = Math.PI;
-        } else {
-            start = Math.max(-Math.PI, first.yaw - first.hfov() / 2);
-            end = Math.min(Math.PI, last.yaw + last.hfov() / 2);
+        double[] sinX = new double[fullWidth], cosX = new double[fullWidth];
+        for (int x = 0; x < fullWidth; x++) {
+            double yaw = -Math.PI + (x + 0.5) * perPixel;
+            sinX[x] = Math.sin(yaw);
+            cosX[x] = Math.cos(yaw);
         }
-        int left = (int) Math.ceil((start + Math.PI) / perPixel - 1e-6);
-        int width = (int) Math.floor((end + Math.PI) / perPixel + 1e-6) - left;
+        double[] sinY = new double[n], cosY = new double[n], sinP = new double[n], cosP = new double[n];
+        for (int i = 0; i < n; i++) {
+            Frame f = frames.get(i);
+            sinY[i] = Math.sin(f.yaw);
+            cosY[i] = Math.cos(f.yaw);
+            sinP[i] = Math.sin(f.pitch);
+            cosP[i] = Math.cos(f.pitch);
+        }
 
-        // Each column comes from one frame, or two cross-faded at a seam.
-        Frame[] one = new Frame[width], two = new Frame[width];
-        double[] share = new double[width];
-        double[] yaws = new double[width];
-        double[] at = new double[2];
-        // The seam between the last frame and the first, part way round the back.
-        double back = closed ? (last.yaw + first.yaw + TURN) / 2 : 0;
-        for (int x = 0; x < width; x++) {
-            double yaw = -Math.PI + (left + x + 0.5) * perPixel;
-            if (closed) yaw -= TURN * Math.floor((yaw - (back - TURN)) / TURN);
-            yaws[x] = yaw;
-            int i = 0;
-            while (i < n - 1 && yaw > (frames.get(i).yaw + frames.get(i + 1).yaw) / 2) i++;
-            one[x] = frames.get(i);
-            for (int side = -1; side <= 1; side += 2) {
-                int j = i + side;
-                if (!closed && (j < 0 || j >= n)) continue;
-                Frame other = frames.get((j + n) % n);
-                double theirs = other.yaw + (j < 0 ? -TURN : j >= n ? TURN : 0);
-                double past = side * (yaw - (one[x].yaw + theirs) / 2); // negative inside our part
-                if (past > -BLEND / 2) {
-                    two[x] = other;
-                    share[x] = Math.min(0.5, 0.5 + past / BLEND);
+        int[] all = new int[fullWidth * fullHeight];   // 0 where nothing was seen
+        IntStream.range(0, fullHeight).parallel().forEach(y -> {
+            double lat = Math.PI / 2 - (y + 0.5) * perPixel;
+            double flat = Math.cos(lat), up = Math.sin(lat);
+            for (int x = 0; x < fullWidth; x++) {
+                double r = 0, g = 0, b = 0, total = 0;
+                for (int i = 0; i < n; i++) {
+                    Frame f = frames.get(i);
+                    double z = flat * (cosX[x] * cosY[i] + sinX[x] * sinY[i]);
+                    double depth = up * sinP[i] + z * cosP[i];
+                    if (depth <= 0) continue;
+                    double across = flat * (sinX[x] * cosY[i] - cosX[x] * sinY[i]);
+                    double u = (f.width - 1) / 2.0 + f.focal * across / depth;
+                    double v = (f.height - 1) / 2.0 - f.focal * (up * cosP[i] - z * sinP[i]) / depth;
+                    if (u < 0 || v < 0 || u > f.width - 1 || v > f.height - 1) continue;
+                    // Most from whichever saw it nearest its middle, so that joins stay narrow.
+                    double w = (1 - Math.abs(2 * u / (f.width - 1) - 1)) * (1 - Math.abs(2 * v / (f.height - 1) - 1));
+                    w = w * w;
+                    w = w * w;
+                    w = (w * w + 1e-12) * f.weight;
+                    int p = sample(f, u, v);
+                    r += w * (p >> 16 & 255);
+                    g += w * (p >> 8 & 255);
+                    b += w * (p & 255);
+                    total += w;
+                }
+                if (total > 0) {
+                    all[y * fullWidth + x] = 0xFF000000 | (int) (r / total + 0.5) << 16
+                            | (int) (g / total + 0.5) << 8 | (int) (b / total + 0.5);
                 }
             }
-        }
+        });
 
-        // The band every column can fill, searched outwards from where the camera pointed.
-        double middle = 0;
-        for (Frame f : frames) middle += f.pitch / n;
-        double up = Math.PI / 2, down = -Math.PI / 2;
-        for (int x = 0; x < width; x += 4) {
-            Frame f = one[x];
-            double lat = middle;
-            while (lat < up && project(f, yaws[x], lat + perPixel, at)) lat += perPixel;
-            up = Math.min(up, lat);
-            lat = middle;
-            while (lat > down && project(f, yaws[x], lat - perPixel, at)) lat -= perPixel;
-            down = Math.max(down, lat);
+        int left = 0, top = 0, width = fullWidth, height = fullHeight;
+        if (sphere) {
+            // Soft colour from all around, so that there is no black hole to look into.
+            fill(all, fullWidth, fullHeight);
+        } else {
+            // The columns seen at the height the camera pointed, then the rows nearly all of them have.
+            double middle = 0;
+            for (Frame f : frames) middle += f.pitch / n;
+            int row = (int) Math.max(0, Math.min(fullHeight - 1, (Math.PI / 2 - middle) / perPixel));
+            double heading = 0;
+            for (Frame f : frames) heading += f.yaw / n;
+            int centre = (int) Math.max(0, Math.min(fullWidth - 1, (heading + Math.PI) / perPixel));
+            int first = centre, end = centre + 1;
+            while (first > 0 && all[row * fullWidth + first - 1] != 0) first--;
+            while (end < fullWidth && all[row * fullWidth + end] != 0) end++;
+            left = first;
+            width = end - first;
+            int from = row, to = row;
+            while (from > 0 && covered(all, fullWidth, from - 1, left, width)) from--;
+            while (to < fullHeight - 1 && covered(all, fullWidth, to + 1, left, width)) to++;
+            top = from;
+            height = to - from + 1;
         }
-        int top = (int) Math.ceil((Math.PI / 2 - up) / perPixel);
-        int height = (int) Math.floor((Math.PI / 2 - down) / perPixel) - top;
         if (width <= 0 || height <= 0) throw new IllegalStateException("The pictures do not overlap");
 
-        int[] out = new int[width * height];
+        int[] out = width == fullWidth && height == fullHeight ? all : new int[width * height];
         for (int y = 0; y < height; y++) {
-            double lat = Math.PI / 2 - (top + y + 0.5) * perPixel;
-            for (int x = 0; x < width; x++) {
-                int p = project(one[x], yaws[x], lat, at) ? sample(one[x], at[0], at[1]) : 0;
-                if (two[x] != null && project(two[x], yaws[x], lat, at)) {
-                    int q = sample(two[x], at[0], at[1]);
-                    p = p == 0 ? q : mix(p, q, share[x]);
-                }
-                out[y * width + x] = p | 0xFF000000;
-            }
+            for (int x = 0; x < width; x++) out[y * width + x] = all[(top + y) * fullWidth + left + x] | 0xFF000000;
         }
 
         Result r = new Result();
@@ -295,10 +312,53 @@ final class Pano {
         r.width = width;
         r.height = height;
         r.fullWidth = fullWidth;
-        r.fullHeight = fullWidth / 2;
+        r.fullHeight = fullHeight;
         r.left = left;
         r.top = top;
         return r;
+    }
+
+    /** Gives each unseen pixel (0) a colour from ever larger areas around it. */
+    static void fill(int[] pixels, int width, int height) {
+        boolean holes = false;
+        for (int p : pixels) {
+            if (p == 0) {
+                holes = true;
+                break;
+            }
+        }
+        if (!holes || width == 1 && height == 1) return;
+        int w = (width + 1) / 2, h = (height + 1) / 2;
+        int[] half = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int j = 2 * y; j < Math.min(height, 2 * y + 2); j++) {
+                    for (int i = 2 * x; i < Math.min(width, 2 * x + 2); i++) {
+                        int p = pixels[j * width + i];
+                        if (p == 0) continue;
+                        r += p >> 16 & 255;
+                        g += p >> 8 & 255;
+                        b += p & 255;
+                        n++;
+                    }
+                }
+                if (n > 0) half[y * w + x] = 0xFF000000 | r / n << 16 | g / n << 8 | b / n;
+            }
+        }
+        fill(half, w, h);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (pixels[y * width + x] != 0) continue;
+                // Smoothly between the four nearest of the smaller picture; it wraps round sideways.
+                double u = x / 2.0 - 0.25, v = Math.max(0, Math.min(h - 1, y / 2.0 - 0.25));
+                int i = (int) Math.floor(u), j = (int) v;
+                double a = u - i, c = v - j;
+                int left = (i + w) % w, right = (i + 1 + w) % w, below = Math.min(h - 1, j + 1);
+                pixels[y * width + x] = mix(mix(half[j * w + left], half[j * w + right], a),
+                        mix(half[below * w + left], half[below * w + right], a), c);
+            }
+        }
     }
 
     private static int mix(int p, int q, double share) {
@@ -309,7 +369,73 @@ final class Pano {
         return out;
     }
 
-    // ---- marking it as a 360 photo ----
+    private static boolean covered(int[] all, int stride, int y, int left, int width) {
+        int seen = 0;
+        for (int x = left; x < left + width; x++) if (all[y * stride + x] != 0) seen++;
+        return seen >= width * 0.97;
+    }
+
+    /**
+     * Brightens or darkens each channel of a picture to agree with the others where they overlap,
+     * for pictures from another camera.
+     */
+    static void match(Frame f, List<Frame> others) {
+        double[] mine = new double[3], theirs = new double[3];
+        double[] at = new double[2];
+        for (int y = 2; y < f.height; y += Math.max(1, f.height / 80)) {
+            for (int x = 2; x < f.width; x += Math.max(1, f.width / 80)) {
+                // The direction this pixel looks in: the inverse of project().
+                double right = (x - (f.width - 1) / 2.0) / f.focal, above = ((f.height - 1) / 2.0 - y) / f.focal;
+                double up = Math.sin(f.pitch) + above * Math.cos(f.pitch);
+                double ahead = Math.cos(f.pitch) - above * Math.sin(f.pitch);
+                double yaw = f.yaw + Math.atan2(right, ahead);
+                double lat = Math.atan2(up, Math.hypot(right, ahead));
+                for (Frame other : others) {
+                    if (!project(other, yaw, lat, at)) continue;
+                    int p = f.pixels[y * f.width + x], q = sample(other, at[0], at[1]);
+                    for (int c = 0; c < 3; c++) {
+                        mine[c] += p >> 8 * c & 255;
+                        theirs[c] += q >> 8 * c & 255;
+                    }
+                    break;
+                }
+            }
+        }
+        double[] gain = new double[3];
+        for (int c = 0; c < 3; c++) {
+            if (mine[c] < 1000) return; // too little in common, or too dark to tell
+            gain[c] = Math.max(0.6, Math.min(1.6, theirs[c] / mine[c]));
+        }
+        for (int i = 0; i < f.pixels.length; i++) {
+            int out = 0xFF000000;
+            for (int c = 0; c < 3; c++) {
+                out |= (int) Math.min(255, (f.pixels[i] >> 8 * c & 255) * gain[c] + 0.5) << 8 * c;
+            }
+            f.pixels[i] = out;
+        }
+    }
+
+    /**
+     * Lines up neighbours within each row, keeping the row as a whole where the gimbal says it
+     * was, so that the rows still agree with each other.
+     */
+    static void refineRow(List<Frame> row) {
+        if (row.size() < 2) return;
+        double yaw = 0, pitch = 0;
+        for (Frame f : row) {
+            yaw -= f.yaw / row.size();
+            pitch -= f.pitch / row.size();
+        }
+        refine(row);
+        for (Frame f : row) {
+            yaw += f.yaw / row.size();
+            pitch += f.pitch / row.size();
+        }
+        for (Frame f : row) {
+            f.yaw -= yaw;
+            f.pitch -= pitch;
+        }
+    }
 
     /** The JPEG with the XMP block that tells viewers it is a panorama to look around in. */
     static byte[] tag(byte[] jpeg, Result r) {

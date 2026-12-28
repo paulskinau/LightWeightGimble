@@ -72,8 +72,19 @@ public class PanoTest {
     }
 
     @Test
+    public void rowsUpAndDownMakeAWholeSphere() {
+        List<Pano.Frame> frames = new ArrayList<>();
+        for (double row : Panorama.ROWS) frames.addAll(frames(Math.toRadians(row), 0));
+        Pano.Result r = Pano.compose(frames, 6144, true);
+        assertEquals(r.fullWidth, r.width);
+        assertEquals(r.fullHeight, r.height);
+        assertEquals(0, r.top);
+        assertTrue("error " + meanError(r), meanError(r) < 6);
+    }
+
+    @Test
     public void stitchesAFullTurn() {
-        Pano.Result r = Pano.compose(frames(0, 0), 6144);
+        Pano.Result r = Pano.compose(frames(0, 0), 6144, false);
         assertEquals(r.fullWidth, r.width);
         assertEquals(0, r.left);
         assertTrue(r.height > r.width / 8);
@@ -84,18 +95,18 @@ public class PanoTest {
     public void matchingCorrectsTheGimbalsAngles() {
         double pitch = Math.toRadians(10);
         List<Pano.Frame> frames = frames(pitch, 1.5);
-        double before = meanError(Pano.compose(frames, 6144));
+        double before = meanError(Pano.compose(frames, 6144, false));
         Pano.refine(frames);
         // The whole picture may end up turned by the first frame's own error, so allow for that.
         double turned = frames.get(0).yaw - Math.toRadians(ROUND[0]);
         for (Pano.Frame f : frames) f.yaw -= turned;
-        double after = meanError(Pano.compose(frames, 6144));
+        double after = meanError(Pano.compose(frames, 6144, false));
         assertTrue(before + " then " + after, after < 6 && after < before / 2);
     }
 
     @Test
     public void aPartTurnIsCroppedToWhatWasSeen() {
-        Pano.Result r = Pano.compose(frames(0, 0).subList(0, 3), 6144);
+        Pano.Result r = Pano.compose(frames(0, 0).subList(0, 3), 6144, false);
         assertTrue(r.width < r.fullWidth * 3 / 4);
         assertTrue(meanError(r) < 4);
     }

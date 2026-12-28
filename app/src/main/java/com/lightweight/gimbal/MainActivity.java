@@ -68,15 +68,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private LinearLayout motionRow;
     private Motion motion;
     private Panorama panorama;
-    private boolean wideBefore, frontBefore;
+    private boolean wideBefore, frontBefore, panoAll;
     private PanoCard panoCard;
     private int countdown;                 // seconds still to go, 0 when not counting down
     private int panoTaken, panoShots;
     private long panoStarted, stitchStarted, panoPressed;
     private double panoProgress;
     private AtomicBoolean stitching;       // the stop flag of the stitching under way, or null
-    private int panoTurn;
-    private double panoFocal;
     private double[] motionStart, motionEnd;
     private int motionLength = 1;
     private TextView wideButton;
@@ -426,6 +424,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         openCamera();
     }
 
+    private String timing(String key) { return panoAll ? key + "All" : key; }
+
     private boolean panoBusy() { return countdown != 0 || panorama != null && panorama.running() || stitching != null; }
 
     /** The red button: starts a countdown, or stops whatever stage the 360 photo has reached. */
@@ -472,12 +472,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         @Override
         public void run() {
             long now = SystemClock.elapsedRealtime();
-            long stitch = prefs.getLong("panoStitchMs", PanoTime.STITCH_MS);
+            long stitch = prefs.getLong(timing("panoStitchMs"), PanoTime.STITCH_MS * (panoAll ? 2 : 1));
             long spent = now - panoStarted, left;
             String heading, step;
             int colour;
             if (panorama.running()) {
-                left = PanoTime.capturing(prefs.getLong("panoCaptureMs", PanoTime.CAPTURE_MS),
+                left = PanoTime.capturing(prefs.getLong(timing("panoCaptureMs"), PanoTime.CAPTURE_MS * (panoAll ? 2 : 1)),
                         stitch, spent, panoTaken, panoShots);
                 heading = "TAKING 360";
                 step = "picture " + Math.min(panoTaken + 1, panoShots) + " of " + panoShots;
@@ -511,15 +511,14 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             panoEnded("FAILED", "Gimbal still moving. Try again");
             return;
         }
-        panoTurn = camera.turn();
-        panoFocal = camera.focalPixels();
         camera.locked = true;
         camera.apply();
         panoStarted = SystemClock.elapsedRealtime();
         panoTaken = 0;
         panoProgress = 0;
         panoCard.beep(ToneGenerator.TONE_PROP_BEEP2);
-        panorama.start(view);
+        panoAll = prefs.getBoolean("panoAll", true);
+        panorama.start(view, panoAll);
         panoTick.run();
         styleShutter();
     };
@@ -555,7 +554,20 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     private final Panorama.Host panoHost = new Panorama.Host() {
         @Override public double[] angles() { return gimbal.angles(); }
+        @Override public void move(float pan, float tilt) { gimbal.move(pan, tilt); }
         @Override public void pan(double degrees, int ms) { gimbal.pan(degrees, ms); }
+        @Override public void aim(double degrees, double up, int ms) { gimbal.aim(degrees, up, ms); }
+        @Override public void recenter() { gimbal.recenter(); }
+        @Override public void lock(boolean on) { camera.locked = on; camera.apply(); }
+        @Override public int turn() { return camera.turn(); }
+        @Override public double focal() { return camera.focalPixels(); }
+
+        @Override
+        public boolean camera(boolean front) {
+            if (camera.front != front) lens(front, !front && camera.wideId() != null);
+            return camera.focalPixels() > 0;
+        }
+
         @Override public void shoot(Consumer<byte[]> result) { camera.grab(result); }
 
         @Override
@@ -575,13 +587,13 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                 return;
             }
             stitchStarted = SystemClock.elapsedRealtime();
-            prefs.edit().putLong("panoCaptureMs", stitchStarted - panoStarted).apply();
+            prefs.edit().putLong(timing("panoCaptureMs"), stitchStarted - panoStarted).apply();
             AtomicBoolean stop = new AtomicBoolean();
             stitching = stop;
-            camera.savePanorama(shots, panoTurn, panoFocal, stop, saved -> {
+            camera.savePanorama(shots, panoAll, stop, saved -> {
                 stitching = null;
                 if (saved) {
-                    prefs.edit().putLong("panoStitchMs", SystemClock.elapsedRealtime() - stitchStarted).apply();
+                    prefs.edit().putLong(timing("panoStitchMs"), SystemClock.elapsedRealtime() - stitchStarted).apply();
                     panoEnded("SAVED", "360 photo is in the Gallery");
                 } else if (stop.get()) {
                     panoEnded("STOPPED", "Nothing was saved");
@@ -772,7 +784,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private static final String[] SETTINGS = {
         "On-screen joystick", "Track face button", "Speed button", "Zoom button", "Wide lens button",
         "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt",
-        "Save location in photos and videos", "Video stabilisation (rear camera)" };
+        "Save location in photos and videos", "Video stabilisation (rear camera)",
+        "360: sky and ground (off: one strip)" };
 
     private boolean shown(String key) { return prefs.getBoolean("show_" + key, !key.equals("joystick")); }
 
@@ -795,6 +808,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         on[HIDEABLE.length + 1] = invertTilt;
         on[HIDEABLE.length + 2] = meta.saveLocation();
         on[HIDEABLE.length + 3] = camera.stabilise;
+        on[HIDEABLE.length + 4] = prefs.getBoolean("panoAll", true);
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMultiChoiceItems(SETTINGS, on, (dialog, i, checked) -> {
@@ -811,6 +825,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                         camera.stabilise = checked;
                         prefs.edit().putBoolean("stabilise", checked).apply();
                         camera.apply();
+                    } else if (i == HIDEABLE.length + 4) {
+                        prefs.edit().putBoolean("panoAll", checked).apply();
                     } else {
                         invertTilt = checked;
                         prefs.edit().putBoolean("invertTilt", checked).apply();
