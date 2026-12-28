@@ -194,13 +194,34 @@ final class Meta implements LocationListener, SensorEventListener {
         }
     }
 
+    /** The app and version that made a video, or null if it does not say. */
+    static String recordedBy(Context c, Uri uri) {
+        try (ParcelFileDescriptor f = c.getContentResolver().openFileDescriptor(uri, "r");
+                FileInputStream in = new FileInputStream(f.getFileDescriptor())) {
+            return Mp4Meta.software(in.getChannel());
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** What to write on a trimmed copy: still who recorded it, which is where most faults would be. */
+    static String trimmed(String recorded, String by) {
+        if (recorded == null) return by;
+        int before = recorded.indexOf("; trimmed by ");
+        return (before < 0 ? recorded : recorded.substring(0, before)) + "; trimmed by " + by;
+    }
+
     /** Adds make, model and software to a finished video; a video without them is still a good video. */
     static void video(Context c, Uri uri, long created) {
+        video(c, uri, created, software(c));
+    }
+
+    static void video(Context c, Uri uri, long created, String software) {
         try (ParcelFileDescriptor f = c.getContentResolver().openFileDescriptor(uri, "rw");
                 FileInputStream in = new FileInputStream(f.getFileDescriptor());
                 FileOutputStream out = new FileOutputStream(f.getFileDescriptor())) {
             if (!Mp4Meta.write(in.getChannel(), out.getChannel(), Build.MANUFACTURER, Build.MODEL,
-                    software(c), created)) {
+                    software, created)) {
                 Log.w("Gimbal", "No room for video metadata");
             }
         } catch (IOException | RuntimeException e) {

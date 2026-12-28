@@ -30,6 +30,7 @@ Plain Java, no third-party libraries.
   button stops it at any stage. Put the gimbal on a tripod or set it down: moving it, or anything
   moving or very close, shows up at the joins. The exposure is set by what it faces at the start; a mostly
   dark result has its shadows lifted
+- Every photo and video records the version and commit of the app that made it; see CHANGELOG.md
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 
