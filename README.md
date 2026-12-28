@@ -20,12 +20,15 @@ Plain Java, no third-party libraries.
 - "Wide" switches to the ultra-wide lens where the phone offers one; zooming never changes lens
 - Motion timelapse: aim and tap "Set start" and "Set end", pick 30 s to 30 min, press the shutter.
   The gimbal goes to the start and creeps to the end while recording (played back 10x faster)
-- 360 photo: choose the 360 mode, aim at the height you want and press the shutter. The gimbal
-  recentres, turns through its pan range taking 7 or so stills with exposure locked, and the phone
-  stitches them into one equirectangular JPEG that viewers such as Google Photos can look around
-  in. It is a single band all the way round, not the sky and floor. Uses the ultra-wide lens where
-  there is one. Put the gimbal on a tripod or set it down: moving it, or things close by, shows up
-  at the joins
+- 360 photo: choose the 360 mode and press the red button (on screen or on the handle). After a
+  5 s countdown the gimbal takes three rows of pictures (down, level, up) with exposure locked,
+  then six with the selfie camera, exposed the same, to see behind. The phone lines them up by the
+  details they share (allowing for the lens sitting off the gimbal's turning point) and stitches
+  them into a full equirectangular JPEG with the tags Google Photos needs to let you look around. Hold the phone upright for the most sky and ground; only what is hidden by the
+  gimbal itself is out of reach, and is filled with soft colour. "360: sky and ground" in Settings, when off, takes one quicker
+  strip at the height you aim. A large notice shows the countdown, time left and result; the red
+  button stops it at any stage. Put the gimbal on a tripod or set it down: moving it, or anything
+  moving or very close, shows up at the joins. The exposure is set by what it faces at the start
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
 

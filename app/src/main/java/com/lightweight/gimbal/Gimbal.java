@@ -41,7 +41,7 @@ final class Gimbal implements GimbalLink.Listener {
     private final Angle pan = new Angle(), tilt = new Angle();
     private BluetoothLeScanner scanner;
     private boolean active, connecting, moving;
-    private int seq, yaw, pitch, logged;
+    private int seq, yaw, pitch, logged, rawTilt;
 
     boolean ready;
     int battery = -1;
@@ -107,6 +107,25 @@ final class Gimbal implements GimbalLink.Listener {
     /** True if the latest angle report was made with the gimbal at rest. */
     boolean settled() {
         return !moving && recenterAsked == 0 && attitudeAt - stillAt >= 300;
+    }
+
+    /** Turns to this many degrees right of straight ahead, keeping the tilt. */
+    void pan(double degrees, int ms) {
+        move(0, 0);
+        recenterAsked = 0;
+        if (!ready) return;
+        stillAt = SystemClock.elapsedRealtime() + ms;
+        link.send(frame(Duml.ID_ANGLE, Duml.pan((int) Math.round(degrees * 10), ms / 100)));
+    }
+
+    /** Turns and tilts, to degrees right of straight ahead and above level. */
+    void aim(double degrees, double up, int ms) {
+        move(0, 0);
+        recenterAsked = 0;
+        if (!ready) return;
+        stillAt = SystemClock.elapsedRealtime() + ms;
+        link.send(frame(Duml.ID_ANGLE,
+                Duml.aim((int) Math.round(degrees * 10), (int) Math.round(up * 10), rawTilt, ms / 100)));
     }
 
     /** Takes effect on the next attitude report: the right command depends on a fresh angle. */
@@ -271,6 +290,7 @@ final class Gimbal implements GimbalLink.Listener {
                 pan.update((short) Duml.u16(p, 4) / 10.0);
                 tilt.update(-(short) Duml.u16(p, 0) / 10.0); // the gimbal counts downwards as positive
                 attitudeAt = SystemClock.elapsedRealtime();
+                rawTilt = (short) Duml.u16(p, 0);
                 // Not a report from just as the movement was stopping.
                 if (recenterAsked != 0 && attitudeAt - recenterAsked >= 300) {
                     boolean late = attitudeAt - recenterAsked > 3000; // never move out of the blue

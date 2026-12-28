@@ -74,6 +74,30 @@ final class Duml {
         return move(0, 0, level, 0x05, 10);
     }
 
+    /**
+     * Turns to an angle from straight ahead, leaving the tilt alone (and so free of the 180 degree
+     * trouble above). Reaches further than speed commands, which stop at about 95 degrees.
+     *
+     * @param yaw in 0.1 deg
+     * @param time in 0.1 s
+     */
+    static byte[] pan(int yaw, int time) { return move(yaw, 0, 0, 0x0D, time); }
+
+    /**
+     * Turns to an angle from straight ahead and tilts to one above level. Where level reads 180
+     * degrees the tilt target must be on the same side of it as the reading, or the gimbal goes
+     * the long way round and jams: cross level with speed commands first.
+     *
+     * @param yaw in 0.1 deg
+     * @param up above level, in 0.1 deg
+     * @param now the tilt field of the latest attitude report
+     * @param time in 0.1 s
+     */
+    static byte[] aim(int yaw, int up, int now, int time) {
+        int tilt = Math.abs(now) <= 900 ? -up : up > 0 ? Math.min(1790, 1800 - up) : Math.max(-1790, -1800 - up);
+        return move(yaw, 0, tilt, 0x05, time);
+    }
+
     /** Reassembles frames from notifications, which may split or join them. */
     static final class Parser {
         interface Sink { void frame(Duml f); }

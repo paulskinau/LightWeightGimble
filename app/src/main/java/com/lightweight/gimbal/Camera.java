@@ -33,11 +33,15 @@ import android.util.Size;
 import android.view.Surface;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Camera2 preview, photos and video. Call everything from the main thread. */
@@ -102,9 +106,15 @@ final class Camera {
     boolean recording;
     /** Holds exposure and white balance, so that the pictures of a 360 photo match. */
     boolean locked;
+    /** The selfie camera is to expose as the main one did, so that their pictures match. */
+    boolean copying;
+    /** What the main camera let in: nanoseconds times ISO over the f-number squared, or 0. */
+    private double light;
     private volatile Consumer<byte[]> grabber;
     float zoom = 1;
     Quality quality = ALL[0];
+    /** What was asked for; a camera that cannot do it uses another until one that can is open. */
+    Quality wanted = ALL[0];
     /** Clockwise rotation of the phone from portrait, used to tag photos and video. */
     int rotation;
 
@@ -203,7 +213,7 @@ final class Camera {
             cameraNumber = Integer.parseInt(id);
             chars = manager.getCameraCharacteristics(id);
             List<Quality> usable = supported();
-            if (!usable.contains(quality)) quality = usable.get(0);
+            quality = usable.contains(wanted) ? wanted : usable.get(0);
             texture.setDefaultBufferSize(1920, 1080);
             preview = new Surface(texture);
             reader = ImageReader.newInstance(photoSize().getWidth(), photoSize().getHeight(), ImageFormat.JPEG, 2);
@@ -313,11 +323,41 @@ final class Camera {
         }
     }
 
+    /** Notes what a still of the main camera's let in, for the selfie camera to copy. */
+    private void note(CaptureResult result) {
+        Long time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+        Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        Float stop = result.get(CaptureResult.LENS_APERTURE);
+        Log.i("Gimbal", (front ? "Selfie" : "Main") + " still: " + time + " ns, ISO " + iso + ", f/" + stop);
+        if (front || time == null || iso == null || stop == null) return;
+        light = (double) time * iso * (boost == null ? 100 : boost) / 100 / (stop * stop);
+    }
+
+    /** Sets the exposure by hand to what the main camera used, where the camera allows it. */
+    private void expose(CaptureRequest.Builder b) {
+        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+        if (!front || !copying || light <= 0) return;
+        Range<Long> times = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        Range<Integer> isos = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        float[] stops = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+        if (times == null || isos == null || stops == null) return;
+        double wanted = light * stops[0] * stops[0]; // nanoseconds times ISO
+        // As low an ISO as a hand-steady time allows, and longer only if the ISO runs out.
+        long time = times.clamp(Math.min(20_000_000L, (long) (wanted / isos.getLower())));
+        int iso = isos.clamp((int) Math.round(wanted / time));
+        time = times.clamp((long) (wanted / iso));
+        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, time);
+        b.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+    }
+
     /** Pushes zoom, torch and frame rate to the running preview. */
     void apply() {
         if (session == null) return;
         request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
         blur(request);
+        expose(request);
         request.set(CaptureRequest.CONTROL_AE_LOCK, locked);
         request.set(CaptureRequest.CONTROL_AWB_LOCK, locked);
         int steady = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
@@ -501,12 +541,18 @@ final class Camera {
         try {
             CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());
+            expose(b);
             b.set(CaptureRequest.CONTROL_AE_LOCK, locked);
             b.set(CaptureRequest.CONTROL_AWB_LOCK, locked);
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom);
             b.set(CaptureRequest.JPEG_ORIENTATION, 0); // turned upright when stitching
             grabber = result;
             session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult result) {
+                    note(result);
+                }
+
                 @Override
                 public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
                     grabber = null;
@@ -526,19 +572,39 @@ final class Camera {
     /**
      * Stitches and saves a 360 photo in the background.
      *
-     * @param turn and focal as they were when the pictures were taken
-     * @param finished run on the main thread, whether or not it worked
+     * @param stop set to give up; nothing is then saved
+     * @param finished told on the main thread whether the photo was saved
      */
-    void savePanorama(List<Panorama.Shot> shots, int turn, double focal, Runnable finished) {
+    void savePanorama(List<Panorama.Shot> shots, boolean sphere, AtomicBoolean stop,
+            Consumer<Boolean> finished) {
         Location where = meta.location();
         io.post(() -> {
+            keep(shots);
             Uri uri = null;
+            boolean saved = false;
             try {
+                // Smaller pieces where memory is short: a whole sphere is two dozen of them.
+                int piece = Runtime.getRuntime().maxMemory() >= 500L << 20 ? PIECE : PIECE * 3 / 4;
                 List<Pano.Frame> frames = new ArrayList<>();
-                for (Panorama.Shot s : shots) frames.add(frame(s, turn, focal));
-                Pano.refine(frames);
-                Pano.Result r = Pano.compose(frames, WIDEST);
+                for (Panorama.Shot s : shots) {
+                    check(stop);
+                    Pano.Frame f = frame(s, piece);
+                    s.jpeg = null;
+                    if (s.front) {
+                        f.camera = 1;
+                        f.weight = 0.02; // only to fill in what the main camera cannot see
+                    }
+                    frames.add(f);
+                }
+                long started = System.currentTimeMillis();
+                Pano.Depth depth = Align.solve(frames, () -> check(stop));
+                check(stop);
+                Log.i("Gimbal", "360 photo lined up in " + (System.currentTimeMillis() - started) + " ms");
+                Pano.Result r = Pano.compose(frames, depth, WIDEST, sphere, () -> check(stop));
+                Log.i("Gimbal", "360 photo of " + frames.size() + " pictures stitched in "
+                        + (System.currentTimeMillis() - started) + " ms: " + r.width + "x" + r.height);
                 frames.clear();
+                check(stop);
                 Bitmap bitmap = Bitmap.createBitmap(r.pixels, r.width, r.height, Bitmap.Config.ARGB_8888);
                 r.pixels = null;
                 ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
@@ -548,34 +614,63 @@ final class Camera {
                     out.write(Pano.tag(jpeg.toByteArray(), r));
                 }
                 meta.photo(uri, null, where, false, 1, r.width, r.height);
+                check(stop);
                 publish(uri);
-                main.post(() -> listener.message("360 photo saved"));
+                saved = true;
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 if (uri != null) context.getContentResolver().delete(uri, null, null);
                 Log.e("Gimbal", "360 photo not saved", e);
-                main.post(() -> listener.message("360 photo not saved"));
             }
-            main.post(finished);
+            boolean worked = saved;
+            main.post(() -> finished.accept(worked));
         });
     }
 
-    private static Pano.Frame frame(Panorama.Shot s, int turn, double focal) throws IOException {
+    private static void check(AtomicBoolean stop) {
+        if (stop.get()) throw new IllegalStateException("Stopped");
+    }
+
+    /** Debug builds keep the last run's source pictures, for working on the stitching. */
+    private void keep(List<Panorama.Shot> shots) {
+        if ((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        File dir = new File(context.getFilesDir(), "shots");
+        dir.mkdirs();
+        StringBuilder list = new StringBuilder();
+        try {
+            for (int i = 0; i < shots.size(); i++) {
+                Panorama.Shot s = shots.get(i);
+                String name = i + ".jpg";
+                try (OutputStream out = new FileOutputStream(new File(dir, name))) {
+                    out.write(s.jpeg);
+                }
+                list.append(name + " " + s.pan + " " + s.tilt + " " + s.row + " " + (s.front ? 1 : 0) + " "
+                        + s.turn + " " + s.focal + "\n");
+            }
+            try (OutputStream out = new FileOutputStream(new File(dir, "shots.txt"))) {
+                out.write(list.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException e) {
+            Log.e("Gimbal", "Sources not kept", e);
+        }
+    }
+
+    private static Pano.Frame frame(Panorama.Shot s, int piece) throws IOException {
         int[] full = new int[1];
         Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(s.jpeg)), (d, info, source) -> {
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             int w = info.getSize().getWidth(), h = info.getSize().getHeight();
             full[0] = Math.max(w, h);
-            double scale = Math.min(1, (double) PIECE / full[0]);
+            double scale = Math.min(1, (double) piece / full[0]);
             d.setTargetSize((int) Math.round(w * scale), (int) Math.round(h * scale));
         });
         double scale = (double) Math.max(b.getWidth(), b.getHeight()) / full[0];
         Matrix m = new Matrix();
-        m.postRotate(turn);
+        m.postRotate(s.turn);
         b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
         int[] pixels = new int[b.getWidth() * b.getHeight()];
         b.getPixels(pixels, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
-        return new Pano.Frame(pixels, b.getWidth(), b.getHeight(), focal * scale,
-                Math.toRadians(s.pan), Math.toRadians(s.tilt));
+        return new Pano.Frame(pixels, b.getWidth(), b.getHeight(), s.focal * scale,
+                Math.toRadians(s.front ? s.pan + 180 : s.pan), Math.toRadians(s.front ? -s.tilt : s.tilt));
     }
 
     // ---- video ----

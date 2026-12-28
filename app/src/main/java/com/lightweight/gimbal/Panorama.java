@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -16,8 +17,20 @@ final class Panorama {
     interface Host {
         /** {pan, tilt, time of the report}, or null if the gimbal has not reported lately. */
         double[] angles();
+        /** Speed commands, in degrees per second. */
         void move(float pan, float tilt);
+        /** Turns to this many degrees right of straight ahead, keeping the tilt. */
+        void pan(double degrees, int ms);
+        /** Turns, and tilts to this many degrees above level, on the same side of level. */
+        void aim(double degrees, double up, int ms);
         void recenter();
+        /** Switches camera if need be. True once that camera is ready. */
+        boolean camera(boolean front);
+        /** Holds or frees exposure and white balance. */
+        void lock(boolean on);
+        /** How a still must be turned to stand upright, and its focal length in pixels. */
+        int turn();
+        double focal();
         /** Takes a still; the JPEG, or null if that failed, comes back on the main thread. */
         void shoot(Consumer<byte[]> result);
         void progress(int shot, int of);
@@ -26,35 +39,51 @@ final class Panorama {
     }
 
     static final class Shot {
-        final byte[] jpeg;
+        /** Set to null once decoded, to free the memory. */
+        byte[] jpeg;
         /** Degrees from straight ahead, right and up. */
         final double pan, tilt;
+        /** Which sweep it belongs to, from the bottom. */
+        final int row;
+        /** Taken by the selfie camera, which looks the other way. */
+        final boolean front;
+        final int turn;
+        final double focal;
 
-        Shot(byte[] jpeg, double pan, double tilt) {
+        Shot(byte[] jpeg, double pan, double tilt, int row, boolean front, int turn, double focal) {
+            this.front = front;
+            this.turn = turn;
+            this.focal = focal;
             this.jpeg = jpeg;
             this.pan = pan;
             this.tilt = tilt;
+            this.row = row;
         }
     }
 
     private static final int TICK_MS = 100;
-    private static final float MAX_SPEED = 40;
-    // The gimbal pans from about -161 to +172 degrees.
-    private static final double REACH = 320, ARRIVED = 1, CLOSE = 2;
+    // Asked to go further, the gimbal stops at about 123 degrees each way, 40 up and 45 down
+    // (measured 2026-12-28).
+    private static final double REACH = 240, CLOSE = 3;
+    // The level row aims just below level, so that reaching it never means crossing level.
+    static final double[] ROWS = { -44, -3, 39 };
+    // The selfie camera's view is narrow, so two positions, overlapping the main pictures well.
+    static final double[] SELFIE = { -24, 24 };
+    private static final float CROSSING = 20;                   // degrees per second
+    private static final int FIRST_MS = 2000, STEP_MS = 1000;   // time given to each move
+    private static final int METER_MS = 1500;                   // for a camera to judge the light
 
-    private enum State { IDLE, RECENTRE, SEEK, SETTLE, SHOOT }
+    private enum State { IDLE, SWITCH, BACK, CROSS, TURN, SHOOT }
 
     private final Handler main;
     private final Host host;
     private State state = State.IDLE;
     private final List<Shot> shots = new ArrayList<>();
     private double[] targets;
-    private double centre, tilt, report, lastPan;
-    private final double[] estimate = new double[2];
-    private final float[] sent = new float[2];
-    private long since, ticked;
-    private int run, index, stalls, tries;
-    private boolean stuck, moved;
+    private double from;
+    private boolean all;
+    private long since, ready;
+    private int run, index, tries, backs, turnMs;
 
     Panorama(Handler main, Host host) {
         this.main = main;
@@ -72,21 +101,47 @@ final class Panorama {
         return out;
     }
 
-    /** @param hfov how wide the picture is, in degrees */
-    void start(double hfov) {
+    /**
+     * @param hfov how wide the picture is, in degrees
+     * @param everything rows looking down, level and up; otherwise one row at the present tilt
+     */
+    void start(double hfov, boolean everything) {
         double[] at = host.angles();
         if (at == null) return;
         run++;
+        all = everything;
         targets = plan(hfov);
-        tilt = at[1];
+        from = at[0];
         shots.clear();
         index = 0;
-        moved = false;
-        Log.i("Gimbal", "Panorama of " + targets.length + " shots, view " + Math.round(hfov) + " tilt " + tilt);
-        host.recenter();
-        enter(State.RECENTRE);
-        host.progress(0, targets.length);
+        tries = 0;
+        backs = 0;
+        Log.i("Gimbal", "Panorama of " + count() + " shots, view " + Math.round(hfov) + " tilt " + at[1]);
+        host.progress(0, count());
+        turn(FIRST_MS);
         main.postDelayed(tick, TICK_MS);
+    }
+
+    // With everything: the three rows, then three more from the selfie camera, facing forward,
+    // which sees the patch behind that the gimbal cannot turn far enough to show the main one.
+    private int count() { return all ? (targets.length + SELFIE.length) * ROWS.length : targets.length; }
+
+    private boolean selfie() { return all && index >= targets.length * ROWS.length; }
+
+    private int row() {
+        return selfie() ? ROWS.length + (index - targets.length * ROWS.length) / SELFIE.length : index / targets.length;
+    }
+
+    /** Degrees above level to tilt to. The selfie rows run from the top, where the others ended. */
+    private double up() {
+        return ROWS[selfie() ? ROWS.length - 1 - (row() - ROWS.length) : row()];
+    }
+
+    /** Each row runs the opposite way to the one before, to save going back. */
+    private double panTarget() {
+        double[] across = selfie() ? SELFIE : targets;
+        int i = (selfie() ? index - targets.length * ROWS.length : index) % across.length;
+        return across[row() % 2 == 0 ? i : across.length - 1 - i];
     }
 
     void cancel(String why) {
@@ -103,26 +158,38 @@ final class Panorama {
         state = State.IDLE;
         run++;
         main.removeCallbacks(tick);
-        send(0, 0);
-        host.recenter();
+        host.move(0, 0);
+        host.camera(false);
+        if (all) host.recenter();     // face forward and level again
+        else host.pan(0, FIRST_MS);   // face forward, leaving the tilt as it was aimed
         shots.clear();
         host.done(result, message);
     }
 
-    private void send(float pan, float up) {
-        sent[0] = pan;
-        sent[1] = up;
-        host.move(pan, up);
-    }
-
-    private void seek() {
-        report = -1;
-        stalls = 0;
-        stuck = false;
-        lastPan = Double.NaN;
-        sent[0] = sent[1] = 0;
-        ticked = SystemClock.elapsedRealtime();
-        enter(State.SEEK);
+    /** Sends the gimbal to the current target, first crossing level by speed if it has to. */
+    private void turn(int ms) {
+        double[] at = host.angles();
+        turnMs = ms;
+        if (all && at != null && Math.abs(Angle.wrap(at[1])) > 90 && Angle.level(at[1]) * up() <= 0) {
+            // Panned beyond the reach of speed commands (about 95 degrees), the gimbal ignores
+            // them altogether, tilt included: face forward first.
+            if (Math.abs(at[0]) > 45) {
+                if (++backs > 3) {
+                    end(null, "The gimbal did not turn. Is it awake?");
+                    return;
+                }
+                host.pan(0, FIRST_MS);
+                enter(State.BACK);
+            } else {
+                host.move(0, up() > 0 ? CROSSING : -CROSSING);
+                enter(State.CROSS);
+            }
+            return;
+        }
+        backs = 0;
+        if (all) host.aim(panTarget(), up(), ms);
+        else host.pan(panTarget(), ms);
+        enter(State.TURN);
     }
 
     private final Runnable tick = new Runnable() {
@@ -135,29 +202,31 @@ final class Panorama {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
-            long passed = now - since;
-            if (state == State.RECENTRE) {
-                // Wait for a report made after it has had time to get there.
-                if (at[2] > since + 2500) {
-                    centre = at[0];
-                    tries = 0;
-                    seek();
-                }
-            } else if (state == State.SEEK) {
-                if (!seekTick(at, now)) return;
-            } else if (state == State.SETTLE) {
-                // The picture needs the angle it was really taken at, so wait for a report at rest.
-                if (at[2] > since + 500) {
-                    double off = Math.abs(centre + targets[index] - at[0]);
-                    moved |= Math.abs(at[0] - centre) > 5;
-                    if (!moved) {
-                        end(null, "The gimbal did not turn. Is it awake?");
-                        return;
+            if (state == State.SWITCH) {
+                if (host.camera(true)) {
+                    if (ready == 0) ready = now;
+                    if (now - ready >= METER_MS) {
+                        host.lock(true);
+                        turn(FIRST_MS);
                     }
-                    if (!stuck && (off > CLOSE || Math.abs(tilt - at[1]) > CLOSE) && tries++ < 3) seek();
-                    else shoot(at[0] - centre, Angle.level(at[1]));
+                } else if (now - since > 8_000) {
+                    end(null, "The selfie camera did not start");
+                    return;
                 }
-            } else if (passed > 10_000) {
+            } else if (state == State.BACK) {
+                if (at[2] > since + FIRST_MS + 300) turn(FIRST_MS);
+            } else if (state == State.CROSS) {
+                if (Angle.level(at[1]) * Math.signum(up()) > 2) {
+                    host.move(0, 0);
+                    turn(FIRST_MS);
+                } else if (now - since > 8_000) {
+                    end(null, "The gimbal did not tilt");
+                    return;
+                }
+            } else if (state == State.TURN) {
+                // The picture needs the angle it was really taken at, so wait for a report at rest.
+                if (at[2] > since + turnMs + 300) arrived(at);
+            } else if (now - since > 10_000) {
                 end(null, "The camera did not answer");
                 return;
             }
@@ -165,35 +234,26 @@ final class Panorama {
         }
     };
 
-    /** Steers towards the current target. False if the run ended. */
-    private boolean seekTick(double[] at, long now) {
-        boolean fresh = at[2] != report;
-        estimate[0] = fresh ? at[0] : estimate[0] + sent[0] * (now - ticked) / 1000.0;
-        estimate[1] = fresh ? at[1] : estimate[1] + sent[1] * (now - ticked) / 1000.0;
-        report = at[2];
-        ticked = now;
-        double pan = centre + targets[index];
-        if (fresh) {
-            // Not turning although told to: it has reached the end of its travel.
-            stalls = Math.abs(sent[0]) > 5 && Math.abs(at[0] - lastPan) < 1 ? stalls + 1 : 0;
-            lastPan = at[0];
-        }
-        stuck = stalls >= 2;
-        if (stuck || (Math.abs(pan - estimate[0]) < ARRIVED && Math.abs(tilt - estimate[1]) < ARRIVED)) {
-            send(0, 0);
-            enter(State.SETTLE);
-        } else if (now - since > 30_000) {
-            end(null, "The gimbal did not reach the next picture");
-            return false;
+    private void arrived(double[] at) {
+        double off = Math.abs(panTarget() - at[0]);
+        double short_ = all ? Math.abs(up() - Angle.level(at[1])) : 0;
+        Shot last = shots.isEmpty() ? null : shots.get(shots.size() - 1);
+        if (index == 0 && off > CLOSE && Math.abs(at[0] - from) < 5) {
+            end(null, "The gimbal did not turn. Is it awake?");
+        } else if ((off > CLOSE || short_ > 2 * CLOSE) && tries++ < 2) {
+            turn(STEP_MS);
+        } else if (last != null && last.row == row() && Math.abs(at[0] - last.pan) < 5) {
+            next(); // it can go no further, and this picture has been taken
         } else {
-            send(Motion.speed(pan, estimate[0], 0, MAX_SPEED), Motion.speed(tilt, estimate[1], 0, MAX_SPEED));
+            shoot(at[0], Angle.level(at[1]));
         }
-        return true;
     }
 
     private void shoot(double pan, double up) {
         enter(State.SHOOT);
-        int mine = run;
+        int mine = run, row = row(), turn = host.turn();
+        boolean front = selfie();
+        double focal = host.focal();
         host.shoot(jpeg -> {
             if (mine != run || state != State.SHOOT) return;
             if (jpeg == null) {
@@ -201,14 +261,26 @@ final class Panorama {
                 return;
             }
             Log.i("Gimbal", "Panorama shot " + index + " at " + pan + "," + up);
-            shots.add(new Shot(jpeg, pan, up));
-            host.progress(++index, targets.length);
-            if (index == targets.length) {
-                end(new ArrayList<>(shots), "Stitching the 360 photo");
-            } else {
-                tries = 0;
-                seek();
-            }
+            shots.add(new Shot(jpeg, pan, up, row, front, turn, focal));
+            next();
         });
+    }
+
+    private void next() {
+        host.progress(++index, count());
+        if (index == count()) {
+            List<Shot> done = new ArrayList<>(shots);
+            done.sort(Comparator.<Shot>comparingInt(s -> s.row).thenComparingDouble(s -> s.pan));
+            end(done, "Stitching the 360 photo");
+        } else {
+            tries = 0;
+            if (all && index == targets.length * ROWS.length) {
+                host.lock(false); // the other camera takes its own white balance
+                ready = 0;
+                enter(State.SWITCH);
+            } else {
+                turn(selfie() || index % targets.length == 0 ? FIRST_MS : STEP_MS);
+            }
+        }
     }
 }
