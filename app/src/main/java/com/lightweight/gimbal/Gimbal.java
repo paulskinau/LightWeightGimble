@@ -91,7 +91,6 @@ final class Gimbal implements GimbalLink.Listener {
         pitch = Math.round(pitchDeg * 10);
         boolean want = yaw != 0 || pitch != 0;
         if (want) recenterAsked = 0; // steering takes over
-        if (!want) owed[0] = owed[1] = 0;
         if (want && !moving) {
             moving = true;
             drive.run();
@@ -136,6 +135,7 @@ final class Gimbal implements GimbalLink.Listener {
     /** Turns to this many degrees right of straight ahead, keeping the tilt. */
     void pan(double degrees, int ms) {
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = 0;
         if (!ready) return;
         stillAt = SystemClock.elapsedRealtime() + ms;
@@ -145,6 +145,7 @@ final class Gimbal implements GimbalLink.Listener {
     /** Turns and tilts, to degrees right of straight ahead and above level. */
     void aim(double degrees, double up, int ms) {
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = 0;
         if (!ready) return;
         stillAt = SystemClock.elapsedRealtime() + ms;
@@ -156,6 +157,7 @@ final class Gimbal implements GimbalLink.Listener {
     void recenter() {
         if (!ready) return;
         move(0, 0);
+        owed[0] = owed[1] = 0;
         recenterAsked = SystemClock.elapsedRealtime();
     }
 

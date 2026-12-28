@@ -446,6 +446,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             message("Connect the gimbal first");
         } else {
             setTracking(false);
+            panoAll = prefs.getBoolean("panoAll", true);
             // Longer for the whole sphere: there is nowhere in sight of either camera to stay.
             countdown = panoAll ? COUNTDOWN * 2 : COUNTDOWN;
             styleShutter();
@@ -519,7 +520,6 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         panoTaken = 0;
         panoProgress = 0;
         panoCard.beep(ToneGenerator.TONE_PROP_BEEP2);
-        panoAll = prefs.getBoolean("panoAll", true);
         panorama.start(view, panoAll);
         panoTick.run();
         styleShutter();

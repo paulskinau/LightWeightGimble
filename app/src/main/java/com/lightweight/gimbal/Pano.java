@@ -421,7 +421,9 @@ final class Pano {
         for (int i = 0; i < 256; i++) gain[i] = 1 + a * Math.pow(1 - i / 255.0, 4);
         for (int i = 0; i < pixels.length; i++) {
             int p = pixels[i];
-            double g = gain[light(p)];
+            // No further than takes its strongest channel to full, or bright colours would change hue.
+            int most = Math.max(p >> 16 & 255, Math.max(p >> 8 & 255, p & 255));
+            double g = Math.min(gain[light(p)], 255.0 / Math.max(1, most));
             pixels[i] = p & 0xFF000000 | Math.min(255, (int) ((p >> 16 & 255) * g + 0.5)) << 16
                     | Math.min(255, (int) ((p >> 8 & 255) * g + 0.5)) << 8 | Math.min(255, (int) ((p & 255) * g + 0.5));
         }
