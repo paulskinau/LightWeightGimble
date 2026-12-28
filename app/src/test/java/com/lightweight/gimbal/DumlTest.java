@@ -10,9 +10,18 @@ import org.junit.Test;
 public class DumlTest {
     /** om-research hardcodes 55 15 04 a9 as the header of a 21-byte move command. */
     @Test public void headerMatchesPublishedBytes() {
-        byte[] f = Duml.encode(1, Duml.SET_GIMBAL, Duml.ID_ANGLE, Duml.recenter());
+        byte[] f = Duml.encode(1, Duml.SET_GIMBAL, Duml.ID_ANGLE, Duml.recenter(0));
         assertEquals("55 15 04 a9 02 04 01 00 00 04 14 00 00 00 00 00 00 05 0a",
                 Duml.hex(Arrays.copyOf(f, f.length - 2)));
+    }
+
+    @Test public void recenterAimsForTheNearerLevel() {
+        String zero = "00 00 00 00 00 00 05 0a", half = "00 00 00 00 08 07 05 0a";
+        assertEquals(zero, Duml.hex(Duml.recenter(36)));
+        assertEquals(zero, Duml.hex(Duml.recenter(-50)));
+        assertEquals(half, Duml.hex(Duml.recenter(178)));
+        assertEquals(half, Duml.hex(Duml.recenter(-131)));
+        assertEquals(half, Duml.hex(Duml.recenter(216))); // followed past the wrap
     }
 
     @Test public void movePayloadIsLittleEndianAndSigned() {

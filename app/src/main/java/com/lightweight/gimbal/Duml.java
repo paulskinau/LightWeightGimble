@@ -62,7 +62,13 @@ final class Duml {
 
     static byte[] speed(int yaw, int pitch, int time) { return move(yaw, 0, pitch, 0x80, time); }
 
-    static byte[] recenter() { return move(0, 0, 0, 0x05, 10); }
+    /**
+     * @param tilt the tilt the gimbal reports now, in degrees. It can read either 0 or 180 when
+     *             level, and asking for the wrong one drives the tilt to the end of its travel.
+     */
+    static byte[] recenter(double tilt) {
+        return move(0, 0, Math.abs(Angle.wrap(tilt)) > 90 ? 1800 : 0, 0x05, 10);
+    }
 
     /** Reassembles frames from notifications, which may split or join them. */
     static final class Parser {

@@ -50,6 +50,8 @@ The release build is signed with the debug key; it is for testing only.
 - Handle keys need the gimbal paired with the phone (the app asks). Shutter is
   volume up, switch is scan code 241, zoom is 418/419. The trigger arrives as
   bit 0x10 in byte 4 of set 04 id 57.
+- Level tilt has read as 180 degrees rather than 0 (seen 2026-12-28), so recenter asks for
+  whichever of the two is nearer. Asking for 0 then tipped the phone to the end of its travel.
 - With the motors inactive (no phone mounted), commands are ignored, although
   the angle command (set 04 id 14, type 0x40) still answers 00 (success).
 - A PC paired with the gimbal takes its connection; remove it there first.

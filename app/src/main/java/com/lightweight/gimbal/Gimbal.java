@@ -102,7 +102,7 @@ final class Gimbal implements GimbalLink.Listener {
 
     void recenter() {
         move(0, 0);
-        link.send(frame(Duml.ID_ANGLE, Duml.recenter()));
+        link.send(frame(Duml.ID_ANGLE, Duml.recenter(tilt.degrees)));
     }
 
     /** Diagnostics: "sender receiver type set id payload..." in hex. */
@@ -237,6 +237,7 @@ final class Gimbal implements GimbalLink.Listener {
             attitudeAt = 0;
             pan.reset();
             tilt.reset();
+            tilt.degrees = 0;
             main.removeCallbacks(drive);
             main.removeCallbacks(timeout);
             main.postDelayed(search, 1_000);
