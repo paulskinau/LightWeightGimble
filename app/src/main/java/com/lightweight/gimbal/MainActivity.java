@@ -91,6 +91,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         camera.stabilise = prefs.getBoolean("stabilise", true);
         gimbal = new Gimbal(this, main, this::showStatus);
         gimbal.trigger = () -> setTracking(!tracking);
+        gimbal.doubleTrigger = this::recenter;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         build();
         WindowInsetsController bars = getWindow().getInsetsController();
@@ -261,11 +262,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             if (camera.recording) return;
             setMode((mode + 1) % MODES.length);
         });
-        recenterButton = action(row, "Recenter", v -> {
-            motion.cancel("Motion timelapse stopped");
-            panorama.cancel("360 photo stopped");
-            gimbal.recenter();
-        });
+        recenterButton = action(row, "Recenter", v -> recenter());
         shutter = new TextView(this);
         shutter.setOnClickListener(v -> shutter());
         row.addView(shutter, new LinearLayout.LayoutParams(dp(72), dp(72)));
@@ -375,6 +372,12 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         overlay.face(-1, -1);
         drive(0, 0);
         openCamera();
+    }
+
+    private void recenter() {
+        motion.cancel("Motion timelapse stopped");
+        panorama.cancel("360 photo stopped");
+        gimbal.recenter();
     }
 
     // ---- 360 photo ----

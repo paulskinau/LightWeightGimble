@@ -47,6 +47,8 @@ final class Gimbal implements GimbalLink.Listener {
     int battery = -1;
     /** Run when the handle's trigger is pressed once. */
     Runnable trigger;
+    /** Run when the trigger is pressed twice. */
+    Runnable doubleTrigger;
     private BluetoothDevice device;
     private int buttons;
     private boolean askedToPair, tryPaired;
@@ -279,6 +281,10 @@ final class Gimbal implements GimbalLink.Listener {
                 if ((now & 0x10) != 0 && (buttons & 0x10) == 0 && trigger != null) {
                     Log.i(TAG, "Trigger");
                     trigger.run();
+                }
+                if ((now & 0x20) != 0 && (buttons & 0x20) == 0 && doubleTrigger != null) {
+                    Log.i(TAG, "Double trigger");
+                    doubleTrigger.run();
                 }
                 buttons = now;
             }

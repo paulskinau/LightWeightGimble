@@ -10,7 +10,7 @@ Plain Java, no third-party libraries.
 - Connects to the gimbal by itself and shows its battery
 - On-screen joystick with three speeds, recenter, face tracking
 - Handle buttons: shutter takes a photo or starts/stops recording, switch flips
-  camera, zoom slider zooms, trigger toggles face tracking
+  camera, zoom slider zooms, trigger toggles face tracking (twice: recenter)
 - Gallery: view photos and videos taken with the app, delete them, and trim videos into a new copy
   (no re-encoding; the start snaps back to a key frame)
 - Metadata: photos carry EXIF (camera settings, time and offset, make, model, zoom, compass
