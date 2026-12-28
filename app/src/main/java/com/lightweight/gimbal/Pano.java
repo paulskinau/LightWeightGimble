@@ -329,9 +329,12 @@ final class Pano {
         if (width <= 0 || height <= 0) throw new IllegalStateException("The pictures do not overlap");
 
         int[] out = width == fullWidth && height == fullHeight ? all : new int[width * height];
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) out[y * width + x] = all[(top + y) * fullWidth + left + x] | 0xFF000000;
+        if (out != all) {
+            for (int y = 0; y < height; y++) System.arraycopy(all, (top + y) * fullWidth + left, out, y * width, width);
         }
+        // Rows are kept that are nearly all seen: colour in the few notches left in them.
+        fill(out, width, height);
+        for (int i = 0; i < out.length; i++) out[i] |= 0xFF000000;
 
         Result r = new Result();
         r.pixels = out;

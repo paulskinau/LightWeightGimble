@@ -594,6 +594,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             stitching = stop;
             camera.savePanorama(shots, panoAll, stop, saved -> {
                 stitching = null;
+                if (isDestroyed()) return; // nobody to tell
                 if (saved) {
                     prefs.edit().putLong(timing("panoStitchMs"), SystemClock.elapsedRealtime() - stitchStarted).apply();
                     panoEnded("SAVED", "360 photo is in the Gallery");
@@ -741,6 +742,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         if (camera.recording) return;
         List<Camera.Quality> list = camera.supported();
         camera.quality = list.get((list.indexOf(camera.quality) + 1) % list.size());
+        camera.wanted = camera.quality;
         qualityButton.setText(camera.quality.label);
     }
 
@@ -963,6 +965,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
 
     @Override
     protected void onDestroy() {
+        // A screen made afresh could neither show nor stop it.
+        if (stitching != null) stitching.set(true);
         gimbal.close();
         main.removeCallbacksAndMessages(null);
         panoCard.release();

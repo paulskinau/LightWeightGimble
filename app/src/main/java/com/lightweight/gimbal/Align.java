@@ -36,8 +36,9 @@ final class Align {
         double[][][] corners = new double[n][][];
         IntStream.range(0, n).parallel().forEach(i -> {
             grey[i] = levels(frames.get(i));
-            corners[i] = corners(grey[i][0]);
         });
+        // One at a time: the working space for this is large, and memory is short.
+        for (int i = 0; i < n; i++) corners[i] = corners(grey[i][0]);
         Rig rig = new Rig(frames);
         check.run();
         // Twice: the second search starts from where the first one put the pictures.

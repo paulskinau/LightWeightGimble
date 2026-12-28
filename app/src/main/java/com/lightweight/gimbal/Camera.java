@@ -113,6 +113,8 @@ final class Camera {
     private volatile Consumer<byte[]> grabber;
     float zoom = 1;
     Quality quality = ALL[0];
+    /** What was asked for; a camera that cannot do it uses another until one that can is open. */
+    Quality wanted = ALL[0];
     /** Clockwise rotation of the phone from portrait, used to tag photos and video. */
     int rotation;
 
@@ -211,7 +213,7 @@ final class Camera {
             cameraNumber = Integer.parseInt(id);
             chars = manager.getCameraCharacteristics(id);
             List<Quality> usable = supported();
-            if (!usable.contains(quality)) quality = usable.get(0);
+            quality = usable.contains(wanted) ? wanted : usable.get(0);
             texture.setDefaultBufferSize(1920, 1080);
             preview = new Surface(texture);
             reader = ImageReader.newInstance(photoSize().getWidth(), photoSize().getHeight(), ImageFormat.JPEG, 2);

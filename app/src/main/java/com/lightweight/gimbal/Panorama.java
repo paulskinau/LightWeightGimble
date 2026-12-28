@@ -83,7 +83,7 @@ final class Panorama {
     private double from;
     private boolean all;
     private long since, ready;
-    private int run, index, tries, turnMs;
+    private int run, index, tries, backs, turnMs;
 
     Panorama(Handler main, Host host) {
         this.main = main;
@@ -115,6 +115,7 @@ final class Panorama {
         shots.clear();
         index = 0;
         tries = 0;
+        backs = 0;
         Log.i("Gimbal", "Panorama of " + count() + " shots, view " + Math.round(hfov) + " tilt " + at[1]);
         host.progress(0, count());
         turn(FIRST_MS);
@@ -169,10 +170,14 @@ final class Panorama {
     private void turn(int ms) {
         double[] at = host.angles();
         turnMs = ms;
-        if (all && at != null && Math.abs(Angle.wrap(at[1])) > 90 && Angle.level(at[1]) * up() < 0) {
+        if (all && at != null && Math.abs(Angle.wrap(at[1])) > 90 && Angle.level(at[1]) * up() <= 0) {
             // Panned beyond the reach of speed commands (about 95 degrees), the gimbal ignores
             // them altogether, tilt included: face forward first.
             if (Math.abs(at[0]) > 45) {
+                if (++backs > 3) {
+                    end(null, "The gimbal did not turn. Is it awake?");
+                    return;
+                }
                 host.pan(0, FIRST_MS);
                 enter(State.BACK);
             } else {
@@ -181,6 +186,7 @@ final class Panorama {
             }
             return;
         }
+        backs = 0;
         if (all) host.aim(panTarget(), up(), ms);
         else host.pan(panTarget(), ms);
         enter(State.TURN);
