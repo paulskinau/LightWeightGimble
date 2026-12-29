@@ -93,13 +93,29 @@ right is positive, pitch **down** is positive.
   current reading, 1 degree short of 180. It jams at about 131.
 - Absolute angle commands will not take the tilt across level on the far side: cross with speed
   commands first.
-- Pan stops at about **123 degrees** each way; tilt at about **40 up and 45 down** (about 49 seen
-  by hand). These are **not** known to be what the hardware can do. Asked by angle for +160 and -160
-  (2026-12-28), it stopped at +124.9 and -123.3; DJI's specification gives a mechanical range of pan
-  -161.2 to +171.95, roll -136.7 to +198 and tilt -106.54 to +235.5 degrees, and no controllable
-  range (<https://dji.com/osmo-mobile-se/specs>, read 2026-12-29). Relative moves past 123 have
-  **not been tried**. It matters: about 145 each way, or 165 one way, would let the main camera see
-  all round, without the selfie camera.
+- **The pan limit moves with the tilt** (measured 2026-12-29 by sending angle commands from a PC and
+  reading the reports). The span stays about 249 degrees and slides round:
+
+  | Tilt | Lowest pan | Highest pan |
+  |---|---|---|
+  | 48 down | -139.3 | not tried |
+  | 43 down | -138 | about +109 (where the bottom row of three 360s stopped) |
+  | level | -124.2 | +125.5 |
+  | 36 up | -104 | +145 |
+
+  The "123 each way" noted on 2026-12-28 holds only when level. Up to 0.12 the 360 asked for +-120 in
+  every row: the top row stopped at -102 and the bottom row at +108, and nothing noticed (`shots.txt`).
+  Relative moves (modes `0x04` and `0x00`) go no further than angle commands.
+- Tilt reaches about **40 up and 45 down** (49 down measured; up stopped at 36 facing ahead, and 42
+  has been logged panned 72).
+- Asked by angle for a place round the back (+160 while at -138), it did not move: it goes the short
+  way, into the end stop. Go by way of 0.
+- **No command found rolls it** (2026-12-29): a roll value with mode `0x0A`, `0x0B` or `0x00` did
+  nothing, and with speed mode `0x80` the roll stayed put while a 36 degree upward tilt returned to
+  level (why is not known). Landscape is switched with the Switch button on the handle.
+- DJI's specification gives a mechanical range of pan -161.2 to +171.95, roll -136.7 to +198 and tilt
+  -106.54 to +235.5 degrees, and no controllable range (<https://dji.com/osmo-mobile-se/specs>, read
+  2026-12-29).
 - **Speed commands stop working past about 95 degrees of pan**: beyond it they are ignored
   altogether, tilt included. Angle commands still reach 123, and relative moves work there at
   about 0.75 of the speed asked.
@@ -186,8 +202,10 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
 - Rows tilted -44, -3 and 39 degrees. Main (ultra-wide) pictures at pan -120, -72, -24, 24, 72,
   120; selfie pictures at -18 and 18 in each row, which look backwards with the tilt reversed.
   24 pictures. The level row aims just below level so as never to cross it.
-- The gimbal cannot turn far enough for the main camera to see the 41 degrees straight behind:
-  only the selfie camera covers that.
+- Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
+  rows, which stopped short). With each row's ends pushed to the limits measured above, the main
+  camera alone would cover all but a diagonal strip about 10 degrees wide behind, and the very top
+  and bottom (computed for a 79 x 96 degree view on 2026-12-29; not yet tried in a 360).
 - Exposure and white balance are locked for the main camera, freed before switching to the selfie
   camera, given 1.5 s, and locked again. Whether its white balance settles in that time with
   manual exposure is **not known**.
