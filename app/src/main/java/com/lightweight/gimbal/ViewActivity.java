@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -20,9 +21,10 @@ import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Locale;
 
-/** Shows one photo or video, with delete and (for videos) trim. */
+/** Shows one photo or video, with delete and (for videos) trim. 360 photos can be looked around in. */
 public final class ViewActivity extends Activity {
     static final String VIDEO = "video";
 
@@ -32,6 +34,7 @@ public final class ViewActivity extends Activity {
     private TextView range;
     private SeekBar start, end;
     private Button save;
+    private SphereView round; // for a 360 photo
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -56,6 +59,7 @@ public final class ViewActivity extends Activity {
                     trimPanel.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
         } else {
             showPhoto(stage);
+            showRound(stage, buttons);
         }
         button(buttons, "Delete", v -> confirmDelete());
         root.addView(buttons);
@@ -78,6 +82,42 @@ public final class ViewActivity extends Activity {
                 runOnUiThread(() -> toast("Could not open the photo"));
             }
         }).start();
+    }
+
+    /** A 360 photo opens to be looked around in, over the flat picture of the whole of it. */
+    private void showRound(FrameLayout stage, LinearLayout buttons) {
+        Sphere sphere;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            sphere = Sphere.read(in);
+        } catch (IOException | RuntimeException e) {
+            Log.w("Gimbal", "Could not read " + uri, e);
+            return;
+        }
+        if (sphere == null) return;
+        Button flat = button(buttons, "Flat view", null);
+        round = new SphereView(this, uri, sphere, () -> {
+            toast("Could not show this photo in 360");
+            round.setVisibility(View.GONE);
+            flat.setVisibility(View.GONE);
+        });
+        stage.addView(round, new FrameLayout.LayoutParams(-1, -1));
+        flat.setOnClickListener(v -> {
+            boolean back = round.getVisibility() == View.GONE;
+            round.setVisibility(back ? View.VISIBLE : View.GONE);
+            flat.setText(back ? "Flat view" : "360 view");
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (round != null) round.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (round != null) round.onPause();
+        super.onPause();
     }
 
     private void showVideo(FrameLayout stage) {
@@ -186,11 +226,12 @@ public final class ViewActivity extends Activity {
         }
     }
 
-    private void button(LinearLayout row, String text, View.OnClickListener click) {
+    private Button button(LinearLayout row, String text, View.OnClickListener click) {
         Button b = new Button(this);
         b.setText(text);
         b.setOnClickListener(click);
         row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        return b;
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }

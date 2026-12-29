@@ -5,6 +5,11 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.11 (2026-12-29)
+
+- Gallery: 360 photos open as a view you can look around in. Drag to turn and to look up and down,
+  pinch to zoom, or press "Flat view" for the whole picture at once. They are marked 360° in the grid
+
 ## 0.10 (2026-12-29)
 
 - 360 photos: behind the phone the window could look teal, shade greenish and brickwork olive.

@@ -30,6 +30,8 @@ Plain Java, no third-party libraries.
   button stops it at any stage. It can beep too, if you turn on "360: beeps" in Settings. Put the gimbal on a tripod or set it down: moving it, or anything
   moving or very close, shows up at the joins. The exposure is set by what it faces at the start; a mostly
   dark result has its shadows lifted
+- In the Gallery, 360 photos (marked 360°) open as a view to look around in: drag to turn and to look
+  up and down, pinch to zoom. "Flat view" shows the whole picture at once
 - Every photo and video records the version and commit of the app that made it; see CHANGELOG.md
 - Settings: hide the joystick and other on-screen buttons, or invert pan or tilt
 - Settings > Button guide: a drawing of the handle and what each button does
