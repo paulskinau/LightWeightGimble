@@ -5,6 +5,10 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.9 (2026-12-29)
+
+- 360 photos beeped. They are now silent unless "360: beeps" is turned on in Settings
+
 ## 0.8 (2026-12-29)
 
 - 360 photos: behind the phone still looked like another picture stuck in, with the roof edge

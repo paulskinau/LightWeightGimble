@@ -16,7 +16,7 @@ import android.widget.TextView;
 
 /**
  * The notice that says what a 360 photo is doing, made to be read from across a room: it covers
- * the preview, has a colour for each stage and very large text. It beeps as well, because while
+ * the preview, has a colour for each stage and very large text. It can beep as well, because while
  * the gimbal turns the screen often faces away from whoever is waiting.
  */
 final class PanoCard extends FrameLayout {
@@ -28,6 +28,8 @@ final class PanoCard extends FrameLayout {
     private final TextView title, big, detail;
     private final ProgressBar bar;
     private ToneGenerator tones;
+    /** Whether to beep: only if asked for in Settings. */
+    boolean sounds;
 
     PanoCard(Context c) {
         super(c);
@@ -84,6 +86,7 @@ final class PanoCard extends FrameLayout {
     void hide() { setVisibility(GONE); }
 
     void beep(int tone) {
+        if (!sounds) return;
         try {
             if (tones == null) tones = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
             tones.startTone(tone);

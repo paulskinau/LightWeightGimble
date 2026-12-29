@@ -27,7 +27,7 @@ Plain Java, no third-party libraries.
   them into a full equirectangular JPEG with the tags Google Photos needs to let you look around. Hold the phone upright for the most sky and ground; only what is hidden by the
   gimbal itself is out of reach, and is filled with soft colour. "360: sky and ground" in Settings, when off, takes one quicker
   strip at the height you aim. A large notice shows the countdown, time left and result; the red
-  button stops it at any stage. Put the gimbal on a tripod or set it down: moving it, or anything
+  button stops it at any stage. It can beep too, if you turn on "360: beeps" in Settings. Put the gimbal on a tripod or set it down: moving it, or anything
   moving or very close, shows up at the joins. The exposure is set by what it faces at the start; a mostly
   dark result has its shadows lifted
 - Every photo and video records the version and commit of the app that made it; see CHANGELOG.md
