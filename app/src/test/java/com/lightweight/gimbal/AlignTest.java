@@ -7,6 +7,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 public class AlignTest {
     private static final int W = 300, H = 400;
@@ -195,17 +196,58 @@ public class AlignTest {
         assertEquals(real, selfie.focal, real * 0.03);
     }
 
-    @Test
-    public void aColourCurveMakesOneSpreadOfValuesLikeAnother() {
-        int[] mine = new int[256], half = new int[256];
-        for (int v = 0; v < 256; v += 2) {
-            mine[v] = 10;
-            half[v / 2] += 10;
+    /** A stand-in for the other camera: blue lifted in the middle shades, a little red in the green. */
+    private static int[] otherwise(int r, int g, int b) {
+        return new int[] { r, (int) Math.round(0.85 * g + 0.15 * r), lifted(b, 0.7) };
+    }
+
+    /** A square of one colour, or of two shades of it side by side, a tenth each way. */
+    private static int[] square(int[] colour, boolean speckled) {
+        int[] pixels = new int[48 * 48];
+        for (int i = 0; i < pixels.length; i++) {
+            double by = !speckled ? 1 : (i % 48 + i / 48) % 2 == 0 ? 0.9 : 1.1;
+            int p = 0;
+            for (int c = 0; c < 3; c++) p = p << 8 | (int) Math.min(255, Math.round(colour[c] * by));
+            pixels[i] = 0xFF000000 | p;
         }
-        int[] same = Align.curve(mine, mine), halved = Align.curve(mine, half);
-        for (int v : new int[] { 0, 40, 128, 200, 255 }) assertEquals(v, same[v], 1);
-        for (int v : new int[] { 40, 128, 200 }) assertEquals(v / 2.0, halved[v], 1.5);
-        assertEquals(255, halved[255]);
+        return pixels;
+    }
+
+    @Test
+    public void theColourTableUndoesHowTheOtherCameraDiffers() {
+        Random random = new Random(1);
+        List<double[]> places = new ArrayList<>();
+        for (int i = 0; i < 4000; i++) {
+            int r = 20 + random.nextInt(200), g = 20 + random.nextInt(200), b = 20 + random.nextInt(200);
+            int[] seen = otherwise(r, g, b);
+            places.add(new double[] { seen[0], seen[1], seen[2], r, g, b });
+        }
+        double[][] table = Align.tint(places);
+        for (int[] colour : new int[][] { { 128, 128, 128 }, { 60, 45, 40 }, { 90, 150, 60 }, { 120, 170, 220 } }) {
+            int[] pixels = square(otherwise(colour[0], colour[1], colour[2]), false);
+            Align.redraw(pixels, 48, 48, table);
+            for (int c = 0; c < 3; c++) assertEquals(colour[c], pixels[1000] >> 16 - 8 * c & 255, 7);
+        }
+        // Black and white, which nothing here saw, stay as they are.
+        for (int end : new int[] { 0, 255 }) {
+            int[] pixels = square(new int[] { end, end, end }, false);
+            Align.redraw(pixels, 48, 48, table);
+            for (int c = 0; c < 3; c++) assertEquals(end, pixels[1000] >> 16 - 8 * c & 255, 8);
+        }
+    }
+
+    @Test
+    public void changingColourKeepsTheDetail() {
+        double[][] table = Align.tint(new ArrayList<>(java.util.Collections.nCopies(1000,
+                new double[] { 100, 160, 120, 100, 150, 60 })));
+        int[] pixels = square(new int[] { 100, 160, 120 }, true);
+        Align.redraw(pixels, 48, 48, table);
+        // Neighbours keep the share of each other that they had, in the colour that halved too.
+        int dark = pixels[24 * 48 + 24], light = pixels[24 * 48 + 25];
+        assertTrue("blue was not changed", (light & 255) < 90);
+        for (int c = 0; c < 3; c++) {
+            assertEquals(1.1 / 0.9, (light >> 16 - 8 * c & 255) / (double) (dark >> 16 - 8 * c & 255), 0.05);
+        }
     }
 
     @Test

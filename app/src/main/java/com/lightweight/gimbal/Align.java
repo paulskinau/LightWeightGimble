@@ -948,79 +948,163 @@ final class Align {
 
     // ---- colour ----
 
+    // The other camera's colours are redrawn through a table with this many points a side. How
+    // alike neighbouring points are held, and how near to adding nothing, for each thousand places.
+    private static final int TINTS = 5;
+    private static final double ALIKE = 0.3, HELD = 0.003;
+    // How far apart the places are at which a picture's change of colour is worked out, in pixels.
+    private static final int CELL = 12;
+
     /**
-     * The other camera renders colour and shade differently, and by different amounts in the dark
-     * and the light, which no one multiplier undoes. Its pictures are redrawn so that where they
-     * see what the first camera saw, each colour's values are spread as the first camera's are.
+     * The other camera sees colour its own way: it mixes the colours differently, and by different
+     * amounts in the dark and the light. So its pictures are redrawn through a table of what to add
+     * to each colour, fitted to what both cameras saw of the same places.
      */
     private static void tones(List<Pano.Frame> frames, Pano.Depth depth) {
-        int[][] mine = new int[3][256], theirs = new int[3][256];
+        List<double[]> places = places(frames, depth);
+        if (places.size() < 200) return; // too little in common to go by
+        double[][] table = tint(places);
+        frames.parallelStream().filter(a -> a.camera != 0)
+                .forEach(a -> redraw(a.pixels, a.width, a.height, table));
+    }
+
+    /** The colour of patches of the scene as the other camera saw them, then as the first did. */
+    private static List<double[]> places(List<Pano.Frame> frames, Pano.Depth depth) {
+        List<double[]> places = new ArrayList<>();
         double[] at = new double[2];
-        int count = 0;
         for (Pano.Frame a : frames) {
             if (a.camera == 0) continue;
             for (Pano.Frame b : frames) {
                 if (b.camera != 0 || apart(a, b) > a.halfDiagonal() + b.halfDiagonal()) continue;
-                for (int y = 5; y < a.height; y += 11) {
-                    for (int x = 5; x < a.width; x += 11) {
+                // The same patch of the scene from both.
+                int reach = (int) Math.max(1, Math.round(6 * b.focal / a.focal));
+                for (int y = 8; y < a.height - 8; y += 20) {
+                    for (int x = 8; x < a.width - 8; x += 20) {
                         if (!across(a, x, y, b, nearness(a, x, y, depth), at)) continue;
-                        if (at[0] < 0 || at[1] < 0 || at[0] > b.width - 1 || at[1] > b.height - 1) continue;
-                        int p = a.pixels[y * a.width + x];
-                        int q = b.pixels[(int) at[1] * b.width + (int) at[0]];
-                        for (int c = 0; c < 3; c++) {
-                            mine[c][p >> 16 - 8 * c & 255]++;
-                            theirs[c][q >> 16 - 8 * c & 255]++;
-                        }
-                        count++;
+                        int u = (int) at[0], v = (int) at[1];
+                        if (at[0] < reach || at[1] < reach || u >= b.width - reach || v >= b.height - reach) continue;
+                        double[] place = new double[6];
+                        mean(a, x, y, 6, place, 0);
+                        mean(b, u, v, reach, place, 3);
+                        places.add(place);
                     }
                 }
             }
         }
-        if (count < 1000) return; // too little in common to go by
-        int[][] curve = new int[3][];
-        for (int c = 0; c < 3; c++) curve[c] = curve(mine[c], theirs[c]);
-        for (Pano.Frame a : frames) {
-            if (a.camera == 0) continue;
-            for (int i = 0; i < a.pixels.length; i++) {
-                int p = a.pixels[i];
-                a.pixels[i] = 0xFF000000 | curve[0][p >> 16 & 255] << 16 | curve[1][p >> 8 & 255] << 8
-                        | curve[2][p & 255];
+        return places;
+    }
+
+    /** Adds to out the average colour of the pixels up to this far each way from one of them. */
+    private static void mean(Pano.Frame f, int x, int y, int reach, double[] out, int from) {
+        for (int v = y - reach; v <= y + reach; v++) {
+            for (int u = x - reach; u <= x + reach; u++) {
+                int p = f.pixels[v * f.width + u];
+                for (int c = 0; c < 3; c++) out[from + c] += p >> 16 - 8 * c & 255;
             }
+        }
+        for (int c = 0; c < 3; c++) out[from + c] /= (2 * reach + 1) * (2 * reach + 1);
+    }
+
+    /** The table's eight points round a colour, and the share each has in it. */
+    private static void around(int red, int green, int blue, int[] at, double[] share) {
+        double step = (TINTS - 1) / 255.0, r = red * step, g = green * step, b = blue * step;
+        int x = Math.min(TINTS - 2, (int) r), y = Math.min(TINTS - 2, (int) g), z = Math.min(TINTS - 2, (int) b);
+        for (int k = 0; k < 8; k++) {
+            int i = k >> 2, j = k >> 1 & 1, l = k & 1;
+            at[k] = ((x + i) * TINTS + y + j) * TINTS + z + l;
+            share[k] = (i == 1 ? r - x : 1 - r + x) * (j == 1 ? g - y : 1 - g + y) * (l == 1 ? b - z : 1 - b + z);
         }
     }
 
     /**
-     * For each value of a colour among mine, the value with the same share of theirs below it.
-     * Both count the same number of places. Black and white stay as they are.
+     * What to add to each colour of the other camera's to make it the first's, at points spread
+     * evenly through all colours. Neighbouring points are held alike and all of them near to adding
+     * nothing, black and white firmly, so that it stays gentle where there is nothing to go by.
+     *
+     * @param places each place's colour as the other camera saw it, then as the first did
      */
-    static int[] curve(int[] mine, int[] theirs) {
-        double all = 0;
-        for (int n : mine) all += n;
-        double[] to = new double[256];
-        int first = -1, last = -1, k = 0;
-        double below = 0, passed = 0;
-        for (int v = 0; v < 256; v++) {
-            double rank = below + mine[v] / 2.0;
-            below += mine[v];
-            // Too few are at either end to say anything.
-            if (rank < 0.01 * all || rank > 0.99 * all) continue;
-            while (k < 255 && passed + theirs[k] < rank) passed += theirs[k++];
-            to[v] = Math.max(0, Math.min(255, k - 0.5 + (rank - passed) / Math.max(1, theirs[k])));
-            if (first < 0) first = v;
-            last = v;
-        }
-        int[] out = new int[256];
-        for (int v = 0; v < 256; v++) {
-            double x = v;
-            if (first >= 0) {
-                // Beyond what was seen, run straight on to black and to white.
-                if (v < first) x = v * to[first] / first;
-                else if (v > last) x = to[last] + (v - last) * (255 - to[last]) / (255 - last);
-                else x = to[v];
+    static double[][] tint(List<double[]> places) {
+        int size = TINTS * TINTS * TINTS;
+        double per = places.size() / 1000.0;
+        double[][] table = new double[3][size];
+        int[] at = new int[8];
+        double[] share = new double[8];
+        for (int c = 0; c < 3; c++) {
+            // Over again, so that places found to be far out count for less.
+            for (int round = 0; round < 3; round++) {
+                double[][] normal = new double[size][size];
+                double[] right = new double[size];
+                for (double[] p : places) {
+                    around((int) Math.round(p[0]), (int) Math.round(p[1]), (int) Math.round(p[2]), at, share);
+                    double want = p[3 + c] - p[c], off = -want;
+                    for (int k = 0; k < 8; k++) off += share[k] * table[c][at[k]];
+                    double w = 1 / Math.max(1, Math.abs(off) / 10);
+                    for (int i = 0; i < 8; i++) {
+                        right[at[i]] += w * share[i] * want;
+                        for (int j = 0; j < 8; j++) normal[at[i]][at[j]] += w * share[i] * share[j];
+                    }
+                }
+                for (int i = 0; i < size; i++) {
+                    normal[i][i] += (i == 0 || i == size - 1 ? 1000 : 1) * HELD * per;
+                    for (int step = 1; step < size; step *= TINTS) {
+                        if (i / step % TINTS == TINTS - 1) continue;
+                        double w = ALIKE * per;
+                        normal[i][i] += w;
+                        normal[i + step][i + step] += w;
+                        normal[i + step][i] -= w;
+                        normal[i][i + step] -= w;
+                    }
+                }
+                table[c] = solve(normal, right);
             }
-            out[v] = (int) Math.round(x);
         }
-        return out;
+        return table;
+    }
+
+    /**
+     * Redraws pixels through the table. Each is scaled as the average colour round it would be, so
+     * that the detail in it stays as it was: the table is fitted to averages, and put to single
+     * pixels it smears them.
+     */
+    static void redraw(int[] pixels, int width, int height, double[][] table) {
+        int across = width / CELL + 2, down = height / CELL + 2;
+        double[][] scale = new double[across * down][3];
+        int[] at = new int[8];
+        double[] share = new double[8];
+        for (int j = 0; j < down; j++) {
+            for (int i = 0; i < across; i++) {
+                int x = Math.min(width - 1, i * CELL), y = Math.min(height - 1, j * CELL), count = 0;
+                double[] average = new double[3];
+                for (int v = Math.max(0, y - CELL / 2); v <= Math.min(height - 1, y + CELL / 2); v++) {
+                    for (int u = Math.max(0, x - CELL / 2); u <= Math.min(width - 1, x + CELL / 2); u++, count++) {
+                        int p = pixels[v * width + u];
+                        for (int c = 0; c < 3; c++) average[c] += p >> 16 - 8 * c & 255;
+                    }
+                }
+                for (int c = 0; c < 3; c++) average[c] /= count;
+                around((int) Math.round(average[0]), (int) Math.round(average[1]), (int) Math.round(average[2]),
+                        at, share);
+                for (int c = 0; c < 3; c++) {
+                    double add = 0;
+                    for (int k = 0; k < 8; k++) add += share[k] * table[c][at[k]];
+                    // The 4 keeps a very dark patch from being scaled without limit.
+                    scale[j * across + i][c] = Math.max(0, average[c] + add + 4) / (average[c] + 4);
+                }
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int i = x / CELL, j = y / CELL, here = j * across + i;
+                double a = (x - i * CELL) / (double) CELL, b = (y - j * CELL) / (double) CELL;
+                int p = pixels[y * width + x], out = 0xFF000000;
+                for (int c = 0; c < 3; c++) {
+                    double by = (scale[here][c] * (1 - a) + scale[here + 1][c] * a) * (1 - b)
+                            + (scale[here + across][c] * (1 - a) + scale[here + across + 1][c] * a) * b;
+                    out |= (int) Math.min(255, Math.round((p >> 16 - 8 * c & 255) * by)) << 16 - 8 * c;
+                }
+                pixels[y * width + x] = out;
+            }
+        }
     }
 
     /**
