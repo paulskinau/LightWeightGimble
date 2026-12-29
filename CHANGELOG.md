@@ -5,6 +5,13 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.13 (2026-12-29)
+- 360 photos: the area straight behind the phone, which could show as an olive or oddly coloured
+  patch with a break in a roofline, is much narrower. The gimbal turns further when tilted, so the
+  main camera now takes most of it and the selfie camera only a thin strip
+- 360 photos: the rows looking down and up were stopping short at one end, which left more to the
+  selfie camera
+
 ## 0.12 (2026-12-29)
 
 - 360 photos: in dim light the area straight behind the phone could show as an olive patch, with

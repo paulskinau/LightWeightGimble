@@ -62,12 +62,25 @@ public class PanoTest {
     }
 
     @Test
-    public void planStaysWithinTheGimbalAndOverlaps() {
+    public void eachRowGoesAsFarAsTheGimbalPansAtThatTilt() {
+        assertEquals(-137, Panorama.reach(-44)[0], 0.01);
+        assertEquals(108, Panorama.reach(-44)[1], 0.01);
+        assertEquals(124, Panorama.reach(-3)[1], 0.01);
+        assertEquals(-102, Panorama.reach(39)[0], 0.01); // beyond the last measured tilt: held there
+        assertEquals(143, Panorama.reach(39)[1], 0.01);
+        assertEquals(-112.5, Panorama.reach(16.5)[0], 0.01); // and in between, in between
+    }
+
+    @Test
+    public void picturesInARowRunFromEndToEndAndOverlap() {
         for (double view : new double[] { 45, 55, 80, 100 }) {
-            double[] p = Panorama.plan(view);
-            assertTrue(p[0] >= -120 && p[p.length - 1] <= 120);
-            assertEquals(Math.min(240, 360 - view + Math.max(15, view / 4)), p[p.length - 1] - p[0], 1e-9);
-            assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
+            for (double up : Panorama.ROWS) {
+                double[] p = Panorama.plan(view, up);
+                assertEquals(Panorama.plan(view, 0).length, p.length);
+                assertEquals(Panorama.reach(up)[0], p[0], 1e-9);
+                assertEquals(Panorama.reach(up)[1], p[p.length - 1], 1e-9);
+                assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
+            }
         }
     }
 
