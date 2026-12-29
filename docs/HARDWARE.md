@@ -141,7 +141,8 @@ pressed twice turns the phone between portrait and landscape.
     adb shell am start -n com.lightweight.gimbal/.MainActivity --es raw "02 04 00 04 05 ..."
 
 The fields are sender, receiver, type, set, id, then the payload, in hex. The gimbal moves at once:
-have someone beside it.
+have someone beside it. The app logs each attitude report under the tag `Gimbal` as
+`ATT tilt roll pan`, the raw values in 0.1 degree.
 
 ## The phone
 
@@ -199,13 +200,14 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
 what is said here. An approach that failed goes in the table, with what works instead. A fault not
 yet fixed goes under "Still open" with the date; once fixed, take it out and keep the lesson. -->
 
-- Rows tilted -44, -3 and 39 degrees. Main (ultra-wide) pictures at pan -120, -72, -24, 24, 72,
-  120; selfie pictures at -18 and 18 in each row, which look backwards with the tilt reversed.
-  24 pictures. The level row aims just below level so as never to cross it.
+- Rows tilted -44, -3 and 39 degrees. Six main (ultra-wide) pictures in each, spread evenly over what
+  the gimbal pans at that tilt (since 0.13: -137 to 108, -123 to 124, -102 to 143); selfie pictures
+  at -18 and 18 in each row, which look backwards with the tilt reversed. 24 pictures. The level row
+  aims just below level so as never to cross it.
 - Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
-  rows, which stopped short). With each row's ends pushed to the limits measured above, the main
-  camera alone would cover all but a diagonal strip about 10 degrees wide behind, and the very top
-  and bottom (computed for a 79 x 96 degree view on 2026-12-29; not yet tried in a 360).
+  rows, which stopped short). Since 0.13 it should cover all but a diagonal strip about 10 degrees
+  wide behind, and the very top and bottom: computed from the pan limits for a 79 x 96 degree view
+  (2026-12-29), **not yet tried in a real 360**.
 - Exposure and white balance are locked for the main camera, freed before switching to the selfie
   camera, given 1.5 s, and locked again. Whether its white balance settles in that time with
   manual exposure is **not known**.
@@ -239,7 +241,7 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
 
 - The worst faults are where the selfie camera is used. Selfie and main pictures disagree by a median
   0.96 degrees (main and main: 0.14), and the roofline breaks where they meet: clear in the 11:43 and
-  19:34 garden shots, faint at 18:24.
+  19:34 garden shots, faint at 18:24. 0.13 should narrow that area to a strip; not yet seen.
 - In dim light the selfie camera records little colour, so the area behind is plain to see, most of
   all looking down. More exposure or a different white balance for its pictures might help; neither
   has been tried. 360s taken in good light are much better.
@@ -255,6 +257,9 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
   copies drop: copy one file at a time and check sizes.
 - The screen may time out after seconds, and nothing on screen can be tested with it locked.
   Camera specifications and installing still work.
+- `am start` does not get past the lock screen: after a time-out the app comes forward behind it and
+  cannot open the camera. Once in front it keeps the screen on. `input keyevent 224` (wake) just
+  before and after `adb install` kept the phone unlocked through an install (2026-12-29).
 - `adb shell input keyevent 24` presses the shutter. Only the main screen can be started from
   `adb`; reach the gallery by tapping it.
 - A **debug build keeps the last 360's source pictures**:
