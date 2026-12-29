@@ -1,0 +1,208 @@
+# Hardware notes: DJI Osmo Mobile SE and Moto g82 5G
+
+What has been found out about the two devices, kept so that the app could be rebuilt from scratch.
+"Measured" means seen on this gimbal or phone. "Guess" means it has not been checked. Dates are
+when it was found.
+
+## The gimbal
+
+DJI Osmo Mobile SE. Its USB port appears only to charge it; everything goes over Bluetooth LE.
+
+### Finding and connecting
+
+- It advertises a name starting `OM` (seen as `OMSE-` and a unit suffix), with DJI's company ID
+  `0x08AA` in the manufacturer data.
+- It takes **one controller at a time**. While a PC is connected to it, the phone cannot find it.
+- Once **paired** with the phone it no longer advertises, and may not appear among connected GATT
+  devices either: connect to the bonded device directly, alternating with scanning.
+- Pairing is needed for the handle's buttons to reach Android (as a keyboard).
+- GATT service `FFF0`: write commands to `FFF5`, notifications come from `FFF4` (enable through
+  descriptor `2902`). There is a second service, `FF61`, not explored.
+- Ask for a larger MTU (247) before discovering services: a command is 21 bytes, more than the
+  default carries. Write without response where offered, and only one write outstanding at a time.
+- It drops the link now and then; reconnect by itself.
+
+### Messages (DUML)
+
+Frame: `55 | length (10 bits), version 1 (6 bits) | CRC8 | sender | receiver | sequence (16) |
+type | set | id | payload | CRC16`, little endian.
+
+- CRC8 over the first 3 bytes: start `0x77`, reflected polynomial `0x8C`.
+- CRC16 over everything before it: start `0x3692`, reflected polynomial `0x8408`.
+- The app is sender `0x02`, the gimbal `0x04`. Type `0x00` plain, `0x40` wants a reply, `0x80` is one.
+
+The layout came from the om-research and osmo-control projects (tested by them on older Osmo
+Mobiles). It works on the SE with no handshake (measured 2026-12-27).
+
+| Set, id | Direction | What |
+|---|---|---|
+| `04 0C` | to gimbal | turn at a speed |
+| `04 14` | to gimbal | turn to an angle, or by an amount |
+| `04 05` | from gimbal | attitude: int16 pitch, roll, yaw at offsets 0, 2, 4, in 0.1 degree |
+| `05 06` | from gimbal | battery: byte 0 is per cent |
+| `04 57` | from gimbal | streams constantly; byte 4 bit `0x10` = trigger once, `0x20` = twice |
+
+`04 0C` and `04 14` carry 8 bytes: int16 yaw, roll, pitch (0.1 degree, or degrees per second),
+a mode byte, and a time in 0.1 s.
+
+Mode byte: `0x80` for speed. For angles, bit 0 = absolute (clear = relative), bits 1, 2, 3 =
+ignore yaw, roll, pitch (this reading of the bits is a guess that fits every value that works).
+In use: `0x05` absolute yaw and pitch, `0x0D` absolute yaw only, `0x04` (plus `0x02` or `0x08`)
+relative.
+
+**Signs.** Speed commands: yaw right and pitch up are positive. Angle commands and reports: yaw
+right is positive, pitch **down** is positive.
+
+### How it really behaves (measured 2026-12-27 to 28)
+
+- **It reports its attitude only about once a second.** Treat a report up to 3 s old as current,
+  and wait for one made after the movement stopped before relying on it.
+- With its motors off or in standby (for one, with no phone mounted) it still answers, and even
+  replies `00` (success) to a `04 14` sent with type `0x40`, but does not move. Check that its own thumbstick moves it first.
+- **Level tilt can read as 0 or as 180 degrees.** It does not treat +180 and -180 as the same
+  place: asked for the wrong one, it turns the long way round and jams. Aim for the sign of the
+  current reading, 1 degree short of 180. It jams at about 131.
+- Absolute angle commands will not take the tilt across level on the far side: cross with speed
+  commands first.
+- Pan stops at about **123 degrees** each way; tilt at about **40 up and 45 down** (about 49 seen
+  by hand).
+- **Speed commands stop working past about 95 degrees of pan**: beyond it they are ignored
+  altogether, tilt included. Angle commands still reach 123, and relative moves work there at
+  about 0.75 of the speed asked.
+- Speed commands sent at 10 Hz, each lasting 0.3 s, give smooth movement.
+- Turning it off and on recentres it.
+
+### Handle buttons
+
+With the phone paired, these arrive as Android key events:
+
+| Button | Arrives as | The app does |
+|---|---|---|
+| Shutter | volume up key | photo, or start and stop (also volume down, camera, enter) |
+| Switch | scan code 241 | flips the camera |
+| Zoom + / - | scan codes 418 / 419 | zooms |
+| Trigger | not a key: message `04 57` above | once: face tracking; twice: recentre |
+
+The gimbal does some things by itself: M once changes follow / lock / FPV / spin mode, and Switch
+pressed twice turns the phone between portrait and landscape.
+
+### Sending test commands from a PC (debug build only)
+
+    adb shell am start -n com.lightweight.gimbal/.MainActivity --es raw "02 04 00 04 05 ..."
+
+The fields are sender, receiver, type, set, id, then the payload, in hex. The gimbal moves at once:
+have someone beside it.
+
+## The phone
+
+Moto g82 5G (`rhodep`), Snapdragon 695 (`SM6375`), Android 13 (API 33), screen 1080x2400.
+
+### Cameras
+
+From `adb shell dumpsys media.camera`, which works with the phone locked (2026-12-29):
+
+| Camera2 id | What | Focal length, aperture | Still | ISO | In the public list |
+|---|---|---|---|---|---|
+| 0 | main rear | 4.27 mm f/1.8 | 4080x3072 | 100-6400 | yes |
+| 1 | selfie | 3.27 mm f/2.4 | 2304x1728 | 100-1550 | yes |
+| 2 | macro or depth | 2.07 mm f/2.4 | 1600x1200 | 100-1200 | yes |
+| 3 | ultra-wide rear | 1.66 mm f/2.2 | 3264x2448 | 100-1600 | **no** |
+| 4 | logical (0 and 3), zoom 0.5-8, background blur | 4.27 mm | 4080x3072 | 100-6400 | **no** |
+
+- **The ultra-wide and blur cameras are not listed by `getCameraIdList()`**: try ids 0 to 7. The
+  ultra-wide is the widest rear camera of at least 5 megapixels (which skips the macro one).
+- Exposure time runs from under 0.1 ms to 0.25 s or more. All support manual exposure, and are
+  hardware level 3.
+- Held upright, the ultra-wide sees **79 degrees across** and about 96 top to bottom. Its stated
+  focal length is accurate, and so is the main camera's.
+
+### The selfie camera cannot be taken at its word
+
+- **It says it sees 56 degrees across; it sees about 46.** Measured twice from real 360s: focal
+  length 1.21 and 1.22 times the stated 1635 px. Drawing it at the stated size made it a fifth too
+  big, which was the ghosting behind the phone (2026-12-29).
+- Its stored lens calibration is a placeholder (principal point 0,0), as is camera 2's. Cameras 0
+  and 3 have real ones.
+- On automatic, facing a bright screen indoors, it came out about 10 times brighter than the main
+  camera. Copying the main camera's exposure (time x ISO, scaled by aperture squared) fixes that,
+  but in dim evening light its pictures are then about half as bright as the main camera's, nearly
+  without colour and blue-violet (2026-12-29).
+- It mixes colours differently from the main camera, by different amounts in dark and light, and
+  by different amounts in different parts of the picture.
+- It has no stabilisation.
+
+### Other behaviour
+
+- A still capture with background blur on **stalls and never arrives**, whatever the size. The
+  portrait photo is therefore the preview frame at 1080x1920. Blur is offered up to 1920x1080.
+- Video: 720p30, 1080p30 and 1080p60 record; no 4K is offered.
+- Stabilisation works on the main and ultra-wide cameras.
+- Face detection is supported (used by face tracking).
+- The graphics chip takes a whole 360 photo (5860 pixels wide) as one texture.
+
+## The 360 photo
+
+- Rows tilted -44, -3 and 39 degrees. Main (ultra-wide) pictures at pan -120, -72, -24, 24, 72,
+  120; selfie pictures at -18 and 18 in each row, which look backwards with the tilt reversed.
+  24 pictures. The level row aims just below level so as never to cross it.
+- The gimbal cannot turn far enough for the main camera to see the 41 degrees straight behind:
+  only the selfie camera covers that.
+- Exposure and white balance are locked for the main camera, freed before switching to the selfie
+  camera, given 1.5 s, and locked again. Whether its white balance settles in that time with
+  manual exposure is **not known**.
+- A run takes a few seconds per picture, plus stitching: about 2 to 2.5 minutes in all.
+- What it cannot reach: a little around straight down (the tripod's legs show there, as they
+  should) and straight up, which is filled with soft colour.
+
+### What stitching it taught
+
+Kept so as not to try these again.
+
+| Tried | What happened | What works |
+|---|---|---|
+| Placing pictures by the gimbal's angles | several degrees out: doubled text | match details between pictures and solve each direction |
+| Averaging where pictures overlap | doubled edges | fine detail from one picture only; blend broad colour |
+| Ignoring that the lens sits off the pivot | near things do not line up | solve the lens's position and a map of nearness |
+| Selfie pictures placed each on its own | ghosting behind | each follows the main picture from the same gimbal position |
+| Believing the selfie camera's field of view | ghosting behind | measure its focal length from the pictures |
+| One brightness multiplier per colour | sky burnt out and green | ease off towards white |
+| A tone curve per colour | olive shade, teal window | a 5x5x5 table over colour space |
+| Fitting colour with a polynomial | white turned cream | the table |
+| The table applied pixel by pixel | grass smeared | scale each pixel as the average round it would be |
+| One table for the whole picture | olive patch in dim light | carry what still differs smoothly across, by direction |
+| The ease-off-to-white curve for that step | only a quarter of it applied: the curve fades from 80 | apply in full up to 180 |
+
+Judge changes by **looking** at the rendered view as well as by numbers: an average colour score
+missed smeared grass. Compare colours with the per-picture gains applied, or the numbers mislead.
+
+**Still open:** in dim light the area behind is faintly visible. It is the selfie camera's lack of
+colour, so the likely cure is in how its pictures are taken (more exposure, or its white balance),
+which has not been tried. 360s taken in good light are much better.
+
+## Working with the devices
+
+- Use Android's **wireless debugging** (Settings, System, Developer options): the USB cable works
+  loose with the phone in the gimbal. Pair once with the code; the port changes every time and is
+  found with `adb mdns services`. It switches itself off now and then, and on weak Wi-Fi large
+  copies drop: copy one file at a time and check sizes.
+- The screen may time out after seconds, and nothing on screen can be tested with it locked.
+  Camera specifications and installing still work.
+- `adb shell input keyevent 24` presses the shutter. Only the main screen can be started from
+  `adb`; reach the gallery by tapping it.
+- A **debug build keeps the last 360's source pictures**:
+  `adb exec-out run-as com.lightweight.gimbal cat files/shots/shots.txt`, with `0.jpg` and on
+  beside it. Each line: file, pan, tilt, row, selfie (0 or 1), turn to upright, focal length in
+  pixels. Release builds keep nothing. Both are signed with the debug key, so each installs over
+  the other.
+
+## Stitching on a PC
+
+`tools/stitch/` restitches a copied set of source pictures with the app's own code, so that a
+change can be tried without the gimbal. From the top of the repository:
+
+    javac -d out app/src/main/java/com/lightweight/gimbal/Pano.java app/src/main/java/com/lightweight/gimbal/Align.java tools/stitch/Stitch.java
+    java -Xmx4g -cp out com.lightweight.gimbal.Stitch <folder with shots.txt> result.jpg
+    python -I tools/stitch/view.py result.jpg behind.png 180 0 100
+
+The last gives what a 360 viewer shows looking at (yaw, pitch) with that width of view; yaw 180 is
+behind. It needs Pillow.

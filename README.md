@@ -48,24 +48,6 @@ Needs JDK 17+ and the Android SDK (platform 36, build-tools 36). Enable USB debu
 
 The release build is signed with the debug key; it is for testing only.
 
-## Protocol status on the Osmo Mobile SE
-- Confirmed: connect, framing and checksums, battery (set 05 id 06), attitude push (set 04 id 05).
-- The on-screen controls drive the gimbal (confirmed by hand on 2026-12-27).
-- Checked on the gimbal: pan and tilt directions are right with Invert off,
-  recenter works, and recording continues while panning. Face tracking follows
-  left and right with the front camera in portrait.
-- Handle keys need the gimbal paired with the phone (the app asks). Shutter is
-  volume up, switch is scan code 241, zoom is 418/419. The trigger arrives as
-  bit 0x10 in byte 4 of set 04 id 57.
-- Level tilt has read as 180 degrees rather than 0 (seen 2026-12-28), and the angle command
-  does not treat +180 and -180 alike: the wrong sign turns the long way and jams at about 131.
-  Recenter waits for a fresh report and asks for the level on the same side.
-- With the motors inactive (no phone mounted), commands are ignored, although
-  the angle command (set 04 id 14, type 0x40) still answers 00 (success).
-- A PC paired with the gimbal takes its connection; remove it there first.
-
-## Protocol background
-DUML over BLE: service `FFF0`, notify `FFF4`, write `FFF5`. Based on
-[om-research](https://github.com/alkersan/om-research) and
-[osmo-control](https://github.com/jivanandham/osmo-control), which were tested on Osmo Mobile 2-4.
-Messages from the gimbal are logged under the `Gimbal` tag, for working out its buttons and modes.
+## The gimbal and the phone
+[HARDWARE.md](HARDWARE.md) records what has been found out about the Osmo Mobile SE (its Bluetooth
+protocol and how it really behaves) and the phone's cameras, and how to work with both.
