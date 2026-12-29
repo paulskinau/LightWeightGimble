@@ -11,7 +11,7 @@ To answer "is this fixed?" about a photo or video, run `python tools/which-versi
 
 # Hardware notes
 
-`HARDWARE.md` records what has been found out about the gimbal and the phone's cameras: enough to
+`docs/HARDWARE.md` records what has been found out about the gimbal and the phone's cameras: enough to
 rebuild the app. Add to it whenever something is measured, confirmed, disproved, or tried and found
 not to work, in the same commit as the change it led to, saying how it was found out. Keep names,
 serial numbers and addresses out of it.

@@ -49,5 +49,5 @@ Needs JDK 17+ and the Android SDK (platform 36, build-tools 36). Enable USB debu
 The release build is signed with the debug key; it is for testing only.
 
 ## The gimbal and the phone
-[HARDWARE.md](HARDWARE.md) records what has been found out about the Osmo Mobile SE (its Bluetooth
+[docs/HARDWARE.md](docs/HARDWARE.md) records what has been found out about the Osmo Mobile SE (its Bluetooth
 protocol and how it really behaves) and the phone's cameras, and how to work with both.

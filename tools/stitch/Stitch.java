@@ -11,7 +11,7 @@ import javax.imageio.ImageIO;
 
 /**
  * Stitches the source pictures a debug build kept (shots.txt and its JPEGs) on a PC, with the
- * app's own code. See HARDWARE.md. Loading and the settings follow Camera.savePanorama().
+ * app's own code. See docs/HARDWARE.md. Loading and the settings follow Camera.savePanorama().
  */
 public class Stitch {
     private static final int PIECE = 2048, WIDEST = 6144;
