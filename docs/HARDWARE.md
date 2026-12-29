@@ -1,10 +1,39 @@
 # Hardware notes: DJI Osmo Mobile SE and Moto g82 5G
 
+<!--
+HOW TO KEEP THIS FILE UP TO DATE (for an AI, or anyone, working on this repository)
+
+Why it exists: so that the app could be rebuilt from this file, and so that nobody repeats an
+experiment that has already failed. Read it before changing anything that talks to the gimbal or the
+cameras, or that stitches.
+
+When to write: as soon as you measure, confirm or disprove something about the gimbal or the phone,
+find a quirk, or try a fix that does not work. Commit it with the code it led to, or on its own if no
+code changed. Do not leave it to the end of the task: findings get lost.
+
+How to write an entry:
+- Say what was observed, with numbers and units, and how it was found out (command, log, picture).
+- Give the date as YYYY-MM-DD.
+- Say how sure it is. "Measured": seen on this gimbal or phone. "Stated": a maker's or someone else's
+  figure, not checked here (give the link and the date you read it). "Guess": not checked.
+  "Not tried": say so, so that nobody takes silence for a no.
+- A limit the app ran into is not proof of a limit of the hardware: say which commands were tried.
+- When something turns out to be wrong, correct it where it stands, and say it was wrong if someone
+  might still believe the old version. Never leave two statements that disagree.
+- Keep failed attempts, with what worked instead. They save the most time.
+- Keep it short and factual. What changed in the app belongs in CHANGELOG.md.
+- Nothing personal or identifying: no names, serial numbers, unit suffixes, IP or MAC addresses.
+- Another model of gimbal or phone gets its own section or file. Do not mix its figures with these.
+-->
+
 What has been found out about the two devices, kept so that the app could be rebuilt from scratch.
-"Measured" means seen on this gimbal or phone. "Guess" means it has not been checked. Dates are
-when it was found.
+"Measured" means seen on this gimbal or phone. "Stated" means a maker's or someone else's figure, not
+checked here. "Guess" means it has not been checked. Dates are when it was found.
 
 ## The gimbal
+
+<!-- A new message: add a row to the table (set, id, direction, what) and give its payload below it.
+A new limit or quirk: add it under "How it really behaves", with the commands that showed it. -->
 
 DJI Osmo Mobile SE. Its USB port appears only to charge it; everything goes over Bluetooth LE.
 
@@ -100,6 +129,9 @@ have someone beside it.
 
 ## The phone
 
+<!-- Check what Android or the maker states against real pictures before relying on it, and record
+both figures when they differ. -->
+
 Moto g82 5G (`rhodep`), Snapdragon 695 (`SM6375`), Android 13 (API 33), screen 1080x2400.
 
 ### Cameras
@@ -147,6 +179,10 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
 
 ## The 360 photo
 
+<!-- How capture and stitching work now: update it when Panorama.java, Align.java or Pano.java change
+what is said here. An approach that failed goes in the table, with what works instead. A fault not
+yet fixed goes under "Still open" with the date; once fixed, take it out and keep the lesson. -->
+
 - Rows tilted -44, -3 and 39 degrees. Main (ultra-wide) pictures at pan -120, -72, -24, 24, 72,
   120; selfie pictures at -18 and 18 in each row, which look backwards with the tilt reversed.
   24 pictures. The level row aims just below level so as never to cross it.
@@ -157,7 +193,8 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
   manual exposure is **not known**.
 - A run takes a few seconds per picture, plus stitching: about 2 to 2.5 minutes in all.
 - What it cannot reach: a little around straight down (the tripod's legs show there, as they
-  should) and straight up, which is filled with soft colour.
+  should) and straight up, where at best the edges of the top pictures reach; any gap is filled with
+  soft colour.
 
 ### What stitching it taught
 
@@ -192,6 +229,8 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
 
 ## Working with the devices
 
+<!-- Traps and commands that will save the next session time. Give only commands that have been run. -->
+
 - Use Android's **wireless debugging** (Settings, System, Developer options): the USB cable works
   loose with the phone in the gimbal. Pair once with the code; the port changes every time and is
   found with `adb mdns services`. It switches itself off now and then, and on weak Wi-Fi large
@@ -207,6 +246,8 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
   the other.
 
 ## Stitching on a PC
+
+<!-- If the stitching code gains a file or a dependency, update these commands and run them. -->
 
 `tools/stitch/` restitches a copied set of source pictures with the app's own code, so that a
 change can be tried without the gimbal. From the top of the repository:
