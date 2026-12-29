@@ -65,12 +65,12 @@ right is positive, pitch **down** is positive.
 - Absolute angle commands will not take the tilt across level on the far side: cross with speed
   commands first.
 - Pan stops at about **123 degrees** each way; tilt at about **40 up and 45 down** (about 49 seen
-  by hand). These are the furthest the app's commands have taken it, **not** what the hardware can
-  do: DJI's specification gives a mechanical range of pan -161 to +172, roll -137 to +198 and tilt
-  -107 to +236 degrees (<https://dji.com/osmo-mobile-se/specs>, read 2026-12-29). Whether any
-  command or mode reaches further has **not been tried** (relative moves past 123, for one). It
-  matters: from a pan of about 160 the main camera could see straight behind, without the selfie
-  camera.
+  by hand). These are **not** known to be what the hardware can do. Asked by angle for +160 and -160
+  (2026-12-28), it stopped at +124.9 and -123.3; DJI's specification gives a mechanical range of pan
+  -161.2 to +171.95, roll -136.7 to +198 and tilt -106.54 to +235.5 degrees, and no controllable
+  range (<https://dji.com/osmo-mobile-se/specs>, read 2026-12-29). Relative moves past 123 have
+  **not been tried**. It matters: about 145 each way, or 165 one way, would let the main camera see
+  all round, without the selfie camera.
 - **Speed commands stop working past about 95 degrees of pan**: beyond it they are ignored
   altogether, tilt included. Angle commands still reach 123, and relative moves work there at
   about 0.75 of the speed asked.
@@ -180,13 +180,15 @@ Kept so as not to try these again.
 Judge changes by **looking** at the rendered view as well as by numbers: an average colour score
 missed smeared grass. Compare colours with the per-picture gains applied, or the numbers mislead.
 
-**Still open** (2026-12-29). Every fault left is where the selfie camera is used: its pictures line
-up about seven times worse than the main camera's (median 0.96 against 0.14 degrees), and there is a
-visible break in the roofline where one of them meets a main picture, in all three garden shots. A
-faint mark straight up is where neither camera sees. In dim light the area behind is also plain to
-see, most of all looking down. It is the selfie camera's lack of
-colour, so the likely cure is in how its pictures are taken (more exposure, or its white balance),
-which has not been tried. 360s taken in good light are much better.
+**Still open** (2026-12-29).
+
+- The worst faults are where the selfie camera is used. Selfie and main pictures disagree by a median
+  0.96 degrees (main and main: 0.14), and the roofline breaks where they meet: clear in the 11:43 and
+  19:34 garden shots, faint at 18:24.
+- In dim light the selfie camera records little colour, so the area behind is plain to see, most of
+  all looking down. More exposure or a different white balance for its pictures might help; neither
+  has been tried. 360s taken in good light are much better.
+- There is a faint mark straight up, where only the edges of the top pictures reach.
 
 ## Working with the devices
 
