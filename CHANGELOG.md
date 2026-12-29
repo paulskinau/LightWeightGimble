@@ -5,6 +5,11 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.12 (2026-12-29)
+
+- 360 photos: in dim light the area straight behind the phone could show as an olive patch, with
+  greenish brickwork and shade. It now stands out less, though it can still be seen
+
 ## 0.11 (2026-12-29)
 
 - Gallery: 360 photos open as a view you can look around in. Drag to turn and to look up and down,

@@ -237,6 +237,29 @@ public class AlignTest {
     }
 
     @Test
+    public void aTintIsTakenOutWhereOnlyTheOtherCameraSawToo() {
+        // One plain grey scene: the first camera looks ahead, the other 40 degrees to the right of
+        // that and sees it too red, so only the left part of its picture is also seen by the first.
+        Pano.Frame main = plain(Math.toRadians(80), 0, 0x808080);
+        Pano.Frame other = plain(Math.toRadians(46), Math.toRadians(40), 0x9A8080);
+        other.camera = 1;
+        Align.even(java.util.Arrays.asList(main, other), new Pano.Depth());
+        for (int x : new int[] { 40, 320, 600 }) {
+            int p = other.pixels[240 * 640 + x];
+            assertEquals(0x80, p >> 16 & 255, 3);
+            assertEquals(0x80, p >> 8 & 255, 2);
+            assertEquals(0x80, p & 255, 2);
+        }
+        assertEquals(0xFF808080, main.pixels[0]);
+    }
+
+    private static Pano.Frame plain(double across, double yaw, int colour) {
+        int[] pixels = new int[640 * 480];
+        java.util.Arrays.fill(pixels, 0xFF000000 | colour);
+        return new Pano.Frame(pixels, 640, 480, 320 / Math.tan(across / 2), yaw, 0);
+    }
+
+    @Test
     public void changingColourKeepsTheDetail() {
         double[][] table = Align.tint(new ArrayList<>(java.util.Collections.nCopies(1000,
                 new double[] { 100, 160, 120, 100, 150, 60 })));
