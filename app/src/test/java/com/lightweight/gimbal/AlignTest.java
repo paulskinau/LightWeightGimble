@@ -1,5 +1,6 @@
 package com.lightweight.gimbal;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -9,8 +10,9 @@ import java.util.List;
 
 public class AlignTest {
     private static final int W = 300, H = 400;
-    // Degrees wide: the main camera's ultra-wide lens, and the selfie camera's narrower one.
-    private static final double MAIN = 79, SELFIE = 56;
+    // Degrees wide: the main camera's ultra-wide lens, and the selfie camera's narrower one, which
+    // the phone says is wider than it is.
+    private static final double MAIN = 79, SELFIE = 46, SAID = 56;
     /** Everything is this many metres from the point the gimbal turns about. */
     private static final double FAR = 3;
 
@@ -37,6 +39,10 @@ public class AlignTest {
         return scene(new double[] { p[0] + far * d[0], p[1] + far * d[1], p[2] + far * d[2] });
     }
 
+    private static int lifted(int v, double power) {
+        return (int) Math.round(255 * Math.pow(v / 255.0, power));
+    }
+
     private static final class Made {
         final List<Pano.Frame> frames = new ArrayList<>(), truth = new ArrayList<>();
         /** Degrees across what the main camera sees. */
@@ -54,6 +60,7 @@ public class AlignTest {
          */
         void add(double pan, double tilt, boolean front, boolean plain) {
             double focal = W / 2 / Math.tan(Math.toRadians(front ? SELFIE : view) / 2);
+            double said = front ? W / 2 / Math.tan(Math.toRadians(SAID) / 2) : focal;
             double yaw = Math.toRadians(front ? pan + 180 : pan), pitch = Math.toRadians(front ? -tilt : tilt);
             Pano.Frame real = new Pano.Frame(null, W, H, focal, yaw, pitch);
             // Seen from the selfie camera, the phone's right and ahead are the other way round.
@@ -73,10 +80,13 @@ public class AlignTest {
             for (int y = 0; y < H; y++) {
                 for (int x = 0; x < W; x++) {
                     real.look(x, y, d);
-                    pixels[y * W + x] = plain ? 0xFF606060 : seen(at, d);
+                    int p = plain ? 0xFF606060 : seen(at, d);
+                    // The selfie camera renders shades its own way, lifting blue the most.
+                    pixels[y * W + x] = front ? 0xFF000000 | lifted(p >> 16 & 255, 0.8) << 16
+                            | (p & 0xFF00) | lifted(p & 255, 0.6) : p;
                 }
             }
-            Pano.Frame f = new Pano.Frame(pixels, W, H, focal, yaw, pitch);
+            Pano.Frame f = new Pano.Frame(pixels, W, H, said, yaw, pitch);
             if (front) {
                 f.camera = 1;
                 f.weight = 0.02;
@@ -174,6 +184,28 @@ public class AlignTest {
             System.out.printf("plain %.0f: worst %.2f degrees%n", view, worst);
             assertTrue("view " + view + ": selfie picture out by " + worst + " degrees", worst < 0.8);
         }
+    }
+
+    @Test
+    public void howWideTheSelfieCameraSeesIsMeasuredFromThePictures() {
+        Made made = sphere(MAIN, false);
+        Align.solve(made.frames, () -> { });
+        double real = W / 2 / Math.tan(Math.toRadians(SELFIE) / 2);
+        Pano.Frame selfie = made.frames.get(made.frames.size() - 1);
+        assertEquals(real, selfie.focal, real * 0.03);
+    }
+
+    @Test
+    public void aColourCurveMakesOneSpreadOfValuesLikeAnother() {
+        int[] mine = new int[256], half = new int[256];
+        for (int v = 0; v < 256; v += 2) {
+            mine[v] = 10;
+            half[v / 2] += 10;
+        }
+        int[] same = Align.curve(mine, mine), halved = Align.curve(mine, half);
+        for (int v : new int[] { 0, 40, 128, 200, 255 }) assertEquals(v, same[v], 1);
+        for (int v : new int[] { 40, 128, 200 }) assertEquals(v / 2.0, halved[v], 1.5);
+        assertEquals(255, halved[255]);
     }
 
     @Test

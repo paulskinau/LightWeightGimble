@@ -41,21 +41,34 @@ final class Align {
         for (int i = 0; i < n; i++) corners[i] = corners(grey[i][0]);
         Rig rig = new Rig(frames);
         check.run();
-        // Twice: the second search starts from where the first one put the pictures.
+        // Twice: the second search starts from where the first one put the pictures. Once more if
+        // the second camera's size was still settling, as its search then looked in the wrong places.
         Pano.Depth depth = null;
         List<Match> matches = null;
-        for (double reach : new double[] { 8, 5 }) {
-            matches = match(frames, grey, corners, depth, Math.toRadians(reach), check);
+        double second = 1;
+        boolean settled = false;
+        for (int pass = 0; !settled; pass++) {
+            matches = match(frames, grey, corners, depth, Math.toRadians(pass == 0 ? 8 : 5), check);
             check.run();
             turn(frames, rig, matches);
             check.run();
-            if (reach == 5) centre(frames, matches);
+            double before = second;
+            second = secondSize(frames);
+            settled = pass == 2 || pass == 1 && Math.abs(second / before - 1) < SETTLED;
+            if (settled) centre(frames, matches);
             depth = depths(frames, matches);
         }
         bend(frames, depth, agreeing(frames, depth, matches));
         check.run();
+        tones(frames, depth);
         colour(frames, depth);
         return depth;
+    }
+
+    /** The second camera's measured size as a multiple of the stated one, or 1 without one. */
+    private static double secondSize(List<Pano.Frame> frames) {
+        for (Pano.Frame f : frames) if (f.camera > 0) return f.focal / f.given;
+        return 1;
     }
 
     /**
@@ -438,6 +451,10 @@ final class Align {
     // with their lenses about this far apart. Each is held as firmly as this many matches would.
     private static final double FITTED = Math.toRadians(0.7), APART = 0.02;
     private static final int AS_MANY_AS = 200;
+    // A phone's figure for how wide its selfie camera sees can be well out: this one's is about a
+    // fifth too wide. So the second camera's size is whatever the pictures show, within these
+    // multiples of the stated one.
+    private static final double UNSURE = 0.25, SMALLEST = 0.8, LARGEST = 1.4, SETTLED = 0.03;
     // What the first camera's right, up and ahead are to the other, which faces the other way.
     private static final double[] MIRROR = { -1, 1, -1 };
 
@@ -586,9 +603,10 @@ final class Align {
                     double[] now = { Math.log(f.focal / f.given), f.k1, f.k2 };
                     for (int k = 0; k < 3; k++) {
                         int i = 3 * n + 3 * camera + k;
-                        // Held as firmly as this many matches would, however many there are.
-                        double w = 200 / sq(spread[k]);
-                        normal[i][i] += w * sq(DATA) / sq(DATA);
+                        // Held as firmly as this many matches would, however many there are;
+                        // all but the second camera's size, which the phone cannot be trusted on.
+                        double w = camera > 0 && k == 0 ? 1 / sq(UNSURE) : 200 / sq(spread[k]);
+                        normal[i][i] += w;
                         right[i] -= w * now[k];
                     }
                     break;
@@ -610,6 +628,7 @@ final class Align {
                 Pano.Frame f = frames.get(i);
                 for (int k = 0; k < 3; k++) f.rotate(k, by[3 * i + k]);
                 for (int k = 0; k < 3; k++) change(f, 3 + k, by[3 * n + 3 * f.camera + k]);
+                if (f.camera > 0) f.focal = Math.max(SMALLEST * f.given, Math.min(LARGEST * f.given, f.focal));
             }
             for (int k = 0; k < 9; k++) rig.at[k] += by[lenses + k];
             for (int k = 0; k < 3; k++) rig.fitted[k] += by[fitted + k];
@@ -928,6 +947,81 @@ final class Align {
     }
 
     // ---- colour ----
+
+    /**
+     * The other camera renders colour and shade differently, and by different amounts in the dark
+     * and the light, which no one multiplier undoes. Its pictures are redrawn so that where they
+     * see what the first camera saw, each colour's values are spread as the first camera's are.
+     */
+    private static void tones(List<Pano.Frame> frames, Pano.Depth depth) {
+        int[][] mine = new int[3][256], theirs = new int[3][256];
+        double[] at = new double[2];
+        int count = 0;
+        for (Pano.Frame a : frames) {
+            if (a.camera == 0) continue;
+            for (Pano.Frame b : frames) {
+                if (b.camera != 0 || apart(a, b) > a.halfDiagonal() + b.halfDiagonal()) continue;
+                for (int y = 5; y < a.height; y += 11) {
+                    for (int x = 5; x < a.width; x += 11) {
+                        if (!across(a, x, y, b, nearness(a, x, y, depth), at)) continue;
+                        if (at[0] < 0 || at[1] < 0 || at[0] > b.width - 1 || at[1] > b.height - 1) continue;
+                        int p = a.pixels[y * a.width + x];
+                        int q = b.pixels[(int) at[1] * b.width + (int) at[0]];
+                        for (int c = 0; c < 3; c++) {
+                            mine[c][p >> 16 - 8 * c & 255]++;
+                            theirs[c][q >> 16 - 8 * c & 255]++;
+                        }
+                        count++;
+                    }
+                }
+            }
+        }
+        if (count < 1000) return; // too little in common to go by
+        int[][] curve = new int[3][];
+        for (int c = 0; c < 3; c++) curve[c] = curve(mine[c], theirs[c]);
+        for (Pano.Frame a : frames) {
+            if (a.camera == 0) continue;
+            for (int i = 0; i < a.pixels.length; i++) {
+                int p = a.pixels[i];
+                a.pixels[i] = 0xFF000000 | curve[0][p >> 16 & 255] << 16 | curve[1][p >> 8 & 255] << 8
+                        | curve[2][p & 255];
+            }
+        }
+    }
+
+    /**
+     * For each value of a colour among mine, the value with the same share of theirs below it.
+     * Both count the same number of places. Black and white stay as they are.
+     */
+    static int[] curve(int[] mine, int[] theirs) {
+        double all = 0;
+        for (int n : mine) all += n;
+        double[] to = new double[256];
+        int first = -1, last = -1, k = 0;
+        double below = 0, passed = 0;
+        for (int v = 0; v < 256; v++) {
+            double rank = below + mine[v] / 2.0;
+            below += mine[v];
+            // Too few are at either end to say anything.
+            if (rank < 0.01 * all || rank > 0.99 * all) continue;
+            while (k < 255 && passed + theirs[k] < rank) passed += theirs[k++];
+            to[v] = Math.max(0, Math.min(255, k - 0.5 + (rank - passed) / Math.max(1, theirs[k])));
+            if (first < 0) first = v;
+            last = v;
+        }
+        int[] out = new int[256];
+        for (int v = 0; v < 256; v++) {
+            double x = v;
+            if (first >= 0) {
+                // Beyond what was seen, run straight on to black and to white.
+                if (v < first) x = v * to[first] / first;
+                else if (v > last) x = to[last] + (v - last) * (255 - to[last]) / (255 - last);
+                else x = to[v];
+            }
+            out[v] = (int) Math.round(x);
+        }
+        return out;
+    }
 
     /**
      * Brightens or darkens each channel of each picture until they agree where they overlap.

@@ -67,8 +67,9 @@ final class Panorama {
     private static final double REACH = 240, CLOSE = 3;
     // The level row aims just below level, so that reaching it never means crossing level.
     static final double[] ROWS = { -44, -3, 39 };
-    // The selfie camera's view is narrow, so two positions, overlapping the main pictures well.
-    static final double[] SELFIE = { -24, 24 };
+    // The selfie camera's view is narrow, about 46 degrees on this phone whatever it says, so two
+    // positions, near enough to overlap each other and the main pictures.
+    static final double[] SELFIE = { -18, 18 };
     private static final float CROSSING = 20;                   // degrees per second
     private static final int FIRST_MS = 2000, STEP_MS = 1000;   // time given to each move
     private static final int METER_MS = 1500;                   // for a camera to judge the light

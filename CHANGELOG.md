@@ -5,6 +5,15 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.8 (2026-12-29)
+
+- 360 photos: behind the phone still looked like another picture stuck in, with the roof edge
+  doubled, despite 0.6 and 0.7. The selfie camera sees about a fifth less than the phone says, so
+  its pictures were drawn too big. How much it sees is now measured from the pictures
+- 360 photos: the lawn behind the phone was a pale, bluish patch
+- 360 photos: a thin line could show straight behind the phone, where the two selfie pictures
+  barely met. They are now taken closer together
+
 ## 0.7 (2026-12-28)
 
 - 360 photos: with some lenses the selfie pictures behind the phone were still placed on their own
