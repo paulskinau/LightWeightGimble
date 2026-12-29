@@ -8,7 +8,7 @@ Every photo and video says which app made it, for example
 ## 0.13 (2026-12-29)
 - 360 photos: the area straight behind the phone, which could show as an olive or oddly coloured
   patch with a break in a roofline, is much narrower. The gimbal turns further when tilted, so the
-  main camera now takes most of it and the selfie camera only a thin strip
+  main camera now takes most of it and the selfie camera a much narrower strip
 - 360 photos: the rows looking down and up were stopping short at one end, which left more to the
   selfie camera
 

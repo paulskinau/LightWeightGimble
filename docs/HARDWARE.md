@@ -205,9 +205,22 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
   at -18 and 18 in each row, which look backwards with the tilt reversed. 24 pictures. The level row
   aims just below level so as never to cross it.
 - Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
-  rows, which stopped short). Since 0.13 it should cover all but a diagonal strip about 10 degrees
-  wide behind, and the very top and bottom: computed from the pan limits for a 79 x 96 degree view
-  (2026-12-29), **not yet tried in a real 360**.
+  rows, which stopped short). Since 0.13 it should cover all but a diagonal strip behind, mostly 9 to
+  14 degrees wide and 22 just below level (first put at "about 10", which was too low). Computed from
+  the pan limits for a 79 x 96 degree view (2026-12-30), **not yet tried in a real 360**.
+- **Landscape**, computed the same way, **not tried**, and assuming the pan limits are the same with
+  the phone on its side (not measured). Main camera only:
+
+  | Arrangement | Strip behind | Unseen overhead | Unseen underfoot | Pictures |
+  |---|---|---|---|---|
+  | portrait (0.13) | up to 22 degrees | 12 degrees across | none | 18 |
+  | landscape, three rows | 8 | 28 | 14 | 15 |
+  | landscape, four rows | 5 | 28 | 4 | 20 |
+  | portrait rows, then 4 landscape at the ends | 4 | 12 | none | 22 |
+
+  No choice of two or three extra landscape pictures closed the strip. The app already turns pictures
+  to suit how the phone is held (read in the code), but it cannot roll the gimbal: that takes the
+  Switch button, pressed twice.
 - Exposure and white balance are locked for the main camera, freed before switching to the selfie
   camera, given 1.5 s, and locked again. Whether its white balance settles in that time with
   manual exposure is **not known**.
