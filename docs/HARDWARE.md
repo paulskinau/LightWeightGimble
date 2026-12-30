@@ -107,7 +107,8 @@ right is positive, pitch **down** is positive.
   every row: the top row stopped at -102 and the bottom row at +108, and nothing noticed (`shots.txt`).
   Relative moves (modes `0x04` and `0x00`) go no further than angle commands.
   In a real 360 (2026-12-30) it stopped at -131 looking 44 down when asked for -137, and reached
-  +142.9 looking up with only 30 of tilt when asked for 39.
+  +142.9 looking up with only 30 of tilt when asked for 39. A later run the same day reached -136.9
+  (looking 46 down) and, looking up, had 32.6 of tilt at -102 and 36 at +143.
 - Tilt reaches about **40 up and 45 down** (49 down measured; up stopped at 36 facing ahead, and 42
   has been logged panned 72).
 - Asked by angle for a place round the back (+160 while at -138), it did not move: it goes the short
@@ -188,7 +189,9 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
   2026-12-30 (bright, cloudy) far brighter: grass 185 to 232 of 255, and 19 to 59% of each picture
   pure white, against 144 for the same grass from the main camera. Why is not known. So since 0.15
   it is left on automatic while being metered and then given the lower of the two exposures.
-  **Not yet tried in a real 360.** (`EXIF` of the saved source pictures shows what each was given.)
+  One 360 with 0.15 (16:35, much brighter: main 1/1400) gave it the main camera's exposure and the
+  pictures came out normal, grass 80 to 116 against 129 to 145. **The cap has not yet been seen to
+  act.** (`EXIF` of the saved source pictures shows what each was given.)
 - It mixes colours differently from the main camera, by different amounts in dark and light, and
   by different amounts in different parts of the picture.
 - It has no stabilisation.
@@ -278,7 +281,8 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
 - In dim light the selfie camera records little colour, so that band is plain to see, most of all
   looking down. More exposure or a different white balance for its pictures might help; neither has
   been tried. 360s taken in good light are much better.
-- Straight up there can be a soft patch where nothing was seen.
+- Straight up there can be a soft patch where nothing was seen. Its straight edges show against a
+  blue sky.
 - The stitcher has no answer to a washed-out selfie picture: it darkens what it can, leaving the
   pure white as speckles.
 
