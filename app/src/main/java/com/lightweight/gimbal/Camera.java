@@ -106,10 +106,12 @@ final class Camera {
     boolean recording;
     /** Holds exposure and white balance, so that the pictures of a 360 photo match. */
     boolean locked;
-    /** The selfie camera is to expose as the main one did, so that their pictures match. */
+    /** The selfie camera is to expose as the main one did, or less, so that their pictures match. */
     boolean copying;
     /** What the main camera let in: nanoseconds times ISO over the f-number squared, or 0. */
     private double light;
+    /** The same for what the selfie camera chose of its own accord while it was being metered, or 0. */
+    private double own;
     private volatile Consumer<byte[]> grabber;
     float zoom = 1;
     Quality quality = ALL[0];
@@ -323,26 +325,39 @@ final class Camera {
         }
     }
 
-    /** Notes what a still of the main camera's let in, for the selfie camera to copy. */
-    private void note(CaptureResult result) {
+    /** What a picture let in: nanoseconds times ISO over the f-number squared, or 0 if not said. */
+    private static double letIn(CaptureResult result) {
         Long time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
         Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
         Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
         Float stop = result.get(CaptureResult.LENS_APERTURE);
-        Log.i("Gimbal", (front ? "Selfie" : "Main") + " still: " + time + " ns, ISO " + iso + ", f/" + stop);
-        if (front || time == null || iso == null || stop == null) return;
-        light = (double) time * iso * (boost == null ? 100 : boost) / 100 / (stop * stop);
+        if (time == null || iso == null || stop == null) return 0;
+        return (double) time * iso * (boost == null ? 100 : boost) / 100 / (stop * stop);
     }
 
-    /** Sets the exposure by hand to what the main camera used, where the camera allows it. */
+    /** Notes what a still of the main camera's let in, for the selfie camera to copy. */
+    private void note(CaptureResult result) {
+        Log.i("Gimbal", (front ? "Selfie" : "Main") + " still: " + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                + " ns, ISO " + result.get(CaptureResult.SENSOR_SENSITIVITY)
+                + ", f/" + result.get(CaptureResult.LENS_APERTURE));
+        double in = letIn(result);
+        if (!front && in > 0) light = in;
+    }
+
+    /**
+     * For the selfie camera in a 360: left on automatic to be metered, then, once locked, set by
+     * hand to what the main camera used, or to its own choice if that lets in less. The same
+     * settings can come out washed out on this camera, and what is blown out cannot be recovered.
+     */
     private void expose(CaptureRequest.Builder b) {
         b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
-        if (!front || !copying || light <= 0) return;
+        if (!front || !copying || !locked || light <= 0) return;
         Range<Long> times = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         float[] stops = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
         if (times == null || isos == null || stops == null) return;
-        double wanted = light * stops[0] * stops[0]; // nanoseconds times ISO
+        double least = own > 0 ? Math.min(light, own) : light;
+        double wanted = least * stops[0] * stops[0]; // nanoseconds times ISO
         // As low an ISO as a hand-steady time allows, and longer only if the ISO runs out.
         long time = times.clamp(Math.min(20_000_000L, (long) (wanted / isos.getLower())));
         int iso = isos.clamp((int) Math.round(wanted / time));
@@ -355,6 +370,7 @@ final class Camera {
     /** Pushes zoom, torch and frame rate to the running preview. */
     void apply() {
         if (session == null) return;
+        if (!copying) own = 0; // nothing left over for the next 360
         request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
         blur(request);
         expose(request);
@@ -388,6 +404,7 @@ final class Camera {
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult result) {
             lastFrame = result;
+            if (front && copying && !locked) own = letIn(result);
             Face best = null;
             Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
             if (faces != null) {

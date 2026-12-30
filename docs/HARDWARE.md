@@ -183,6 +183,12 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
   camera. Copying the main camera's exposure (time x ISO, scaled by aperture squared) fixes that,
   but in dim evening light its pictures are then about half as bright as the main camera's, nearly
   without colour and blue-violet (2026-12-29).
+- **The same exposure does not give the same brightness from run to run.** With the main camera's
+  settings copied, it was darker than or level with the main camera in four 360s, and at 16:13 on
+  2026-12-30 (bright, cloudy) far brighter: grass 185 to 232 of 255, and 19 to 59% of each picture
+  pure white, against 144 for the same grass from the main camera. Why is not known. So since 0.15
+  it is left on automatic while being metered and then given the lower of the two exposures.
+  **Not yet tried in a real 360.** (`EXIF` of the saved source pictures shows what each was given.)
 - It mixes colours differently from the main camera, by different amounts in dark and light, and
   by different amounts in different parts of the picture.
 - It has no stabilisation.
@@ -231,7 +237,7 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
   to suit how the phone is held (read in the code), but it cannot roll the gimbal: that takes the
   Switch button, pressed twice.
 - Exposure and white balance are locked for the main camera, freed before switching to the selfie
-  camera, given 1.5 s, and locked again. Whether its white balance settles in that time with
+  camera, given 1.5 s, and locked again (for exposure see the selfie camera, above). Whether its white balance settles in that time with
   manual exposure is **not known**.
 - A run takes a few seconds per picture, plus stitching: about 2 to 2.5 minutes in all.
 - What it cannot reach: a little around straight down (the tripod's legs show there, as they
@@ -248,6 +254,7 @@ Kept so as not to try these again.
 | Averaging where pictures overlap | doubled edges | fine detail from one picture only; blend broad colour |
 | Ignoring that the lens sits off the pivot | near things do not line up | solve the lens's position and a map of nearness |
 | Selfie pictures placed each on its own | ghosting behind | each follows the main picture from the same gimbal position |
+| Forcing the main camera's exposure on the selfie camera whatever it gives | washed-out selfie pictures: white and olive speckles on the lawn behind, grey sky | no brighter than the selfie camera's own choice (0.15, not yet tried) |
 | Believing the selfie camera's field of view | ghosting behind | measure its focal length from the pictures |
 | One brightness multiplier per colour | sky burnt out and green | ease off towards white |
 | A tone curve per colour | olive shade, teal window | a 5x5x5 table over colour space |
@@ -272,6 +279,8 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
   looking down. More exposure or a different white balance for its pictures might help; neither has
   been tried. 360s taken in good light are much better.
 - Straight up there can be a soft patch where nothing was seen.
+- The stitcher has no answer to a washed-out selfie picture: it darkens what it can, leaving the
+  pure white as speckles.
 
 ## Working with the devices
 
