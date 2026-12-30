@@ -74,6 +74,14 @@ final class Panorama {
     // The selfie camera's view is narrow, about 46 degrees on this phone whatever it says, so two
     // positions, near enough to overlap each other and the main pictures.
     static final double[] SELFIE = { -18, 18 };
+
+    /** Where the two selfie pictures of a row are taken from, for a camera measured this wide. */
+    static double[] selfiePans(double view) {
+        if (view <= 0) return SELFIE; // not measured
+        double aside = Math.max(12, Math.min(22, view * 0.39)); // 18 for 46 degrees
+        return new double[] { -aside, aside };
+    }
+
     private static final float CROSSING = 20;                   // degrees per second
     private static final int FIRST_MS = 2000, STEP_MS = 1000;   // time given to each move
     private static final int METER_MS = 1500;                   // for a camera to judge the light
@@ -85,6 +93,7 @@ final class Panorama {
     private State state = State.IDLE;
     private final List<Shot> shots = new ArrayList<>();
     private double[][] targets;                                 // pan angles, for each row
+    private double[] aside = SELFIE;                            // and for the selfie camera's
     private int each;                                           // how many in a row
     private double from;
     private boolean all;
@@ -135,8 +144,9 @@ final class Panorama {
     /**
      * @param hfov how wide the picture is, in degrees
      * @param everything rows looking down, level and up; otherwise one row at the present tilt
+     * @param selfieView degrees across what the selfie camera sees, or 0 if that was not measured
      */
-    void start(double hfov, boolean everything) {
+    void start(double hfov, boolean everything, double selfieView) {
         double[] at = host.angles();
         if (at == null) return;
         run++;
@@ -146,6 +156,7 @@ final class Panorama {
             targets[r] = everything ? plan(hfov, ROWS[r]) : strip(hfov, Angle.level(at[1]));
         }
         each = targets[0].length;
+        aside = selfiePans(selfieView);
         from = at[0];
         shots.clear();
         index = 0;
@@ -174,7 +185,7 @@ final class Panorama {
 
     /** Each row runs the opposite way to the one before, to save going back. */
     private double panTarget() {
-        double[] across = selfie() ? SELFIE : targets[row()];
+        double[] across = selfie() ? aside : targets[row()];
         int i = (selfie() ? index - each * ROWS.length : index) % across.length;
         return across[row() % 2 == 0 ? i : across.length - 1 - i];
     }

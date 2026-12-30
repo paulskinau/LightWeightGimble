@@ -5,6 +5,12 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.17 (2026-12-30)
+- New: camera calibration, under Settings, Cameras. It takes the pictures of a 360, measures how wide
+  each camera really sees, what its lens bends and how the two sit on the phone, and later 360s
+  start from that. It helps most where there is little to line the pictures up by, such as behind the
+  phone in poor light. "Reset to default" undoes it
+
 ## 0.16 (2026-12-30)
 - 360 photos: starting with the gimbal turned far to one side could leave part of the bottom missing
 - 360 photos of a single strip, taken aimed up or down, could lose part of one end

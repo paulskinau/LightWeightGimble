@@ -37,7 +37,7 @@ public class PanoramaTest {
 
     private static List<String> first(double pan, boolean everything) {
         Asked gimbal = new Asked(pan);
-        new Panorama(new Handler(), gimbal).start(79, everything);
+        new Panorama(new Handler(), gimbal).start(79, everything, 0);
         return gimbal.moves;
     }
 
@@ -47,6 +47,14 @@ public class PanoramaTest {
         assertEquals("[pan 0]", first(90, true).toString());
         assertEquals("[aim -137 -44]", first(0, true).toString());
         assertEquals("[pan 0]", first(90, false).toString());
+    }
+
+    @Test
+    public void theSelfiePicturesAreSpacedForWhatTheCameraWasMeasuredToSee() {
+        assertEquals(Panorama.SELFIE[1], Panorama.selfiePans(0)[1], 0);        // not measured
+        assertEquals(Panorama.SELFIE[1], Panorama.selfiePans(46)[1], 0.1);     // this phone's
+        double narrow = Panorama.selfiePans(36)[1];
+        assertTrue("the two still overlap", 2 * narrow < 36);
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.lightweight.gimbal;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -195,6 +197,56 @@ public class AlignTest {
         double real = W / 2 / Math.tan(Math.toRadians(SELFIE) / 2);
         Pano.Frame selfie = made.frames.get(made.frames.size() - 1);
         assertEquals(real, selfie.focal, real * 0.03);
+    }
+
+    /** As sphere(), but with nothing to match in any of the selfie camera's pictures. */
+    private static Made blindSelfie() {
+        Made made = new Made(MAIN);
+        for (double tilt : Panorama.ROWS) {
+            for (double pan : Panorama.plan(MAIN, tilt)) made.add(pan, tilt, false, false);
+        }
+        for (double tilt : Panorama.ROWS) {
+            for (double pan : Panorama.SELFIE) made.add(pan, tilt, true, true);
+        }
+        return made;
+    }
+
+    @Test
+    public void calibrationFindsHowWideTheSelfieCameraSeesAndHowItSits() {
+        Align.Measured got = Align.measure(sphere(MAIN, false).frames, () -> { });
+        assertNull(got.fault);
+        double times = Math.tan(Math.toRadians(SAID) / 2) / Math.tan(Math.toRadians(SELFIE) / 2);
+        assertEquals(times, got.found.size[1], 0.03 * times);
+        assertEquals(SELFIE, got.found.selfieView, 1.5);
+        // The finer figures come out only roughly in a scene this small, all of it 3 metres off:
+        // the main lens to a few percent, and how the selfie camera sits to about half a degree.
+        assertEquals(1, got.found.size[0], 0.035);
+        for (int k = 0; k < 3; k++) {
+            double found = Math.toDegrees(got.found.mount[k]);
+            assertEquals("axis " + k, MOUNT[k], found, 0.6);
+            assertTrue("axis " + k + " is out the right way", found * MOUNT[k] > 0);
+        }
+    }
+
+    @Test
+    public void aCalibrationCarriesOverToPicturesThatCannotShowIt() {
+        double real = W / 2 / Math.tan(Math.toRadians(SELFIE) / 2);
+        Made without = blindSelfie();
+        Align.solve(without.frames, () -> { });
+        double unaided = without.frames.get(without.frames.size() - 1).focal;
+        assertTrue("unaided it cannot tell: " + unaided / real, Math.abs(unaided / real - 1) > 0.1);
+
+        Calibration known = Align.measure(sphere(MAIN, false).frames, () -> { }).found;
+        Made with = blindSelfie();
+        Align.solve(with.frames, known, () -> { });
+        assertEquals(real, with.frames.get(with.frames.size() - 1).focal, real * 0.03);
+    }
+
+    @Test
+    public void nothingIsMeasuredWhereThereIsNothingToSee() {
+        Align.Measured got = Align.measure(blindSelfie().frames, () -> { });
+        assertNull(got.found);
+        assertNotNull(got.fault);
     }
 
     /** A stand-in for the other camera: blue lifted in the middle shades, a little red in the green. */

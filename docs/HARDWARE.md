@@ -196,6 +196,21 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
   by different amounts in different parts of the picture.
 - It has no stabilisation.
 
+### What calibration measures
+
+Calibration (0.17) is the stitcher's own geometry fit run on one whole 360. On six saved sets from
+this phone, two days and several lights (measured on a PC, 2026-12-30):
+
+| Figure | Across the six |
+|---|---|
+| Ultra-wide focal length against the stated one | 0.999 to 1.007 |
+| Ultra-wide distortion k1, k2 | -0.006 to -0.002, 0.001 to 0.003 |
+| Selfie focal length against the stated one | 1.21 to 1.25 (46 to 47 degrees across, not 56) |
+| Selfie camera off facing straight back | 0.6 to 1.1 degrees |
+
+So the geometry is the phone's and can be measured once. Exposure and colour are not: they are left
+to each 360.
+
 ### The ultra-wide darkens towards its corners
 
 Measured by comparing the same spot seen near the middle of one picture and further out in another,
@@ -223,6 +238,13 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
   at -18 and 18 in each row, which look backwards with the tilt reversed. 24 pictures. The level row
   aims just below level so as never to cross it. A single strip goes only as far each side as the
   shorter side does (since 0.16), so that it cannot wrap round behind.
+- With a calibration (0.17) the stitcher starts from the measured lenses and mounting, and the selfie
+  positions are spaced for the measured view (18 degrees for this phone's 46, as without). The
+  selfie focal length is held to it loosely (0.7%), so that good pictures overrule it. Tried on a PC
+  with a calibration from another day: leftover selfie-to-main misalignment fell in five sets of six
+  (median 1.59 to 0.88 degrees at best) and was unchanged in the sixth; with the selfie pictures
+  deliberately blurred, the focal length stayed within a few percent where it was 14 to 21% out
+  without. **Not yet run on the phone.**
 - Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
   rows, which stopped short). Since 0.13 it covers all but a diagonal strip behind: mostly 9 to 14
   degrees wide and 22 just below level, computed from the pan limits for a 79 x 96 degree view. In the
@@ -259,6 +281,8 @@ Kept so as not to try these again.
 | Ignoring that the lens sits off the pivot | near things do not line up | solve the lens's position and a map of nearness |
 | Selfie pictures placed each on its own | ghosting behind | each follows the main picture from the same gimbal position |
 | Forcing the main camera's exposure on the selfie camera whatever it gives | washed-out selfie pictures: white and olive speckles on the lawn behind, grey sky | no brighter than the selfie camera's own choice (0.15; one run since, in light where the cap did not need to act) |
+| Holding a calibrated selfie focal length as firmly as the main lens's | pictures that showed 1.248 stayed at the calibrated 1.214 | hold it to 0.7%: follows good pictures, still holds with blurred ones (a tenth of that drifted to 1.39) |
+| Calibrating exposure between the two cameras once | not tried: the brightness of one against the other differs from run to run | judge exposure in each 360 |
 | Believing the selfie camera's field of view | ghosting behind | measure its focal length from the pictures |
 | One brightness multiplier per colour | sky burnt out and green | ease off towards white |
 | A tone curve per colour | olive shade, teal window | a 5x5x5 table over colour space |
@@ -315,9 +339,12 @@ missed smeared grass. Compare colours with the per-picture gains applied, or the
 `tools/stitch/` restitches a copied set of source pictures with the app's own code, so that a
 change can be tried without the gimbal. From the top of the repository:
 
-    javac -d out app/src/main/java/com/lightweight/gimbal/Pano.java app/src/main/java/com/lightweight/gimbal/Align.java tools/stitch/Stitch.java
+    javac -d out app/src/main/java/com/lightweight/gimbal/Pano.java app/src/main/java/com/lightweight/gimbal/Align.java app/src/main/java/com/lightweight/gimbal/Calibration.java tools/stitch/Stitch.java
     java -Xmx4g -cp out com.lightweight.gimbal.Stitch <folder with shots.txt> result.jpg
     python -I tools/stitch/view.py result.jpg behind.png 180 0 100
 
-The last gives what a 360 viewer shows looking at (yaw, pitch) with that width of view; yaw 180 is
+`Stitch <folder> measure` prints the calibration those pictures give, as words and as the line the
+app keeps; that line, in quotes after `result.jpg`, stitches from it.
+
+The last of the three gives what a 360 viewer shows looking at (yaw, pitch) with that width of view; yaw 180 is
 behind. It needs Pillow.

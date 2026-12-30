@@ -31,6 +31,76 @@ final class Align {
     }
 
     static Pano.Depth solve(List<Pano.Frame> frames, Runnable check) {
+        return solve(frames, new Calibration(), check);
+    }
+
+    /** @param known what has been measured about these cameras, for the search to start from */
+    static Pano.Depth solve(List<Pano.Frame> frames, Calibration known, Runnable check) {
+        Lined lined = lineUp(frames, known, check);
+        Pano.Depth depth = lined.depth;
+        bend(frames, depth, agreeing(frames, depth, lined.matches));
+        check.run();
+        tones(frames, depth);
+        colour(frames, depth);
+        even(frames, depth);
+        return depth;
+    }
+
+    /** What measure() found: the calibration, or else why there is none. */
+    static final class Measured {
+        Calibration found;
+        String fault;
+    }
+
+    // As many agreeing details as it takes to trust a measurement: a garden gives thousands among
+    // the main camera's pictures, and hundreds between those and the selfie camera's.
+    private static final int ENOUGH = 800, ENOUGH_ACROSS = 100;
+
+    /**
+     * Measures the cameras from the pictures of a whole 360, both cameras' among them, taking
+     * nothing from earlier measurements. The pictures are not changed, only where they face.
+     */
+    static Measured measure(List<Pano.Frame> frames, Runnable check) {
+        Lined lined = lineUp(frames, new Calibration(), check);
+        int rear = 0, across = 0;
+        for (Match m : agreeing(frames, lined.depth, lined.matches)) {
+            int cameras = frames.get(m.a).camera + frames.get(m.b).camera;
+            if (cameras == 0) rear++;
+            if (cameras == 1) across++;
+        }
+        Measured out = new Measured();
+        if (rear < ENOUGH || across < ENOUGH_ACROSS) {
+            out.fault = "Too little to see. Try where there is detail all round";
+            return out;
+        }
+        Calibration c = new Calibration();
+        for (Pano.Frame f : frames) {
+            c.size[f.camera] = f.focal / f.given;
+            c.k1[f.camera] = f.k1;
+            c.k2[f.camera] = f.k2;
+            if (f.camera > 0) c.selfieView = Math.toDegrees(f.hfov());
+        }
+        System.arraycopy(lined.rig.fitted, 0, c.mount, 0, c.mount.length);
+        System.arraycopy(lined.rig.at, 0, c.at, 0, c.at.length);
+        c.measured = true;
+        if (c.plausible()) out.found = c;
+        else out.fault = "The measurements made no sense. Try again";
+        return out;
+    }
+
+    private static final class Lined {
+        Rig rig;
+        List<Match> matches;
+        Pano.Depth depth;
+    }
+
+    /** Turns the pictures and fits the lenses until the details they share agree. */
+    private static Lined lineUp(List<Pano.Frame> frames, Calibration known, Runnable check) {
+        for (Pano.Frame f : frames) {
+            f.focal = f.given * known.size[f.camera];
+            f.k1 = known.k1[f.camera];
+            f.k2 = known.k2[f.camera];
+        }
         int n = frames.size();
         Grey[][] grey = new Grey[n][];
         double[][][] corners = new double[n][][];
@@ -39,13 +109,13 @@ final class Align {
         });
         // One at a time: the working space for this is large, and memory is short.
         for (int i = 0; i < n; i++) corners[i] = corners(grey[i][0]);
-        Rig rig = new Rig(frames);
+        Rig rig = new Rig(frames, known);
         check.run();
         // Twice: the second search starts from where the first one put the pictures. Once more if
         // the second camera's size was still settling, as its search then looked in the wrong places.
         Pano.Depth depth = null;
         List<Match> matches = null;
-        double second = 1;
+        double second = known.size[1];
         boolean settled = false;
         for (int pass = 0; !settled; pass++) {
             matches = match(frames, grey, corners, depth, Math.toRadians(pass == 0 ? 8 : 5), check);
@@ -58,12 +128,11 @@ final class Align {
             if (settled) centre(frames, matches);
             depth = depths(frames, matches);
         }
-        bend(frames, depth, agreeing(frames, depth, matches));
-        check.run();
-        tones(frames, depth);
-        colour(frames, depth);
-        even(frames, depth);
-        return depth;
+        Lined out = new Lined();
+        out.rig = rig;
+        out.matches = matches;
+        out.depth = depth;
+        return out;
     }
 
     /** The second camera's measured size as a multiple of the stated one, or 1 without one. */
@@ -110,11 +179,14 @@ final class Align {
          */
         final int[] twin;
         /** How far the other camera is from facing exactly backwards, about its own axes. */
-        final double[] fitted = new double[3];
+        final double[] fitted;
+        final Calibration known;
         /** The end of the arm, then the lens of each camera from there, in metres. */
         final double[] at = new double[9], guess = new double[9];
 
-        Rig(List<Pano.Frame> frames) {
+        Rig(List<Pano.Frame> frames, Calibration known) {
+            this.known = known;
+            fitted = known.mount.clone();
             int n = frames.size();
             arm = new double[n][];
             head = new double[n][];
@@ -127,8 +199,7 @@ final class Align {
             }
             twin = new int[n];
             for (int i = 0; i < n; i++) twin[i] = frames.get(i).camera == 0 ? -1 : behind(frames, i);
-            // A phone held upright has its cameras well above the middle.
-            guess[4] = guess[7] = 0.06;
+            System.arraycopy(known.at, 0, guess, 0, guess.length);
             System.arraycopy(guess, 0, at, 0, at.length);
             place(frames);
         }
@@ -456,6 +527,9 @@ final class Align {
     // fifth too wide. So the second camera's size is whatever the pictures show, within these
     // multiples of the stated one.
     private static final double UNSURE = 0.25, SMALLEST = 0.8, LARGEST = 1.4, SETTLED = 0.03;
+    // Where it has been measured it is held to that, but loosely enough for good pictures to
+    // overrule: they differ from one 360 to another by a few percent.
+    private static final double SURE = 0.007;
     // What the first camera's right, up and ahead are to the other, which faces the other way.
     private static final double[] MIRROR = { -1, 1, -1 };
 
@@ -585,7 +659,7 @@ final class Align {
             for (int k = 0; k < 3; k++) {
                 double w = AS_MANY_AS / sq(FITTED);
                 normal[fitted + k][fitted + k] += w;
-                right[fitted + k] -= w * rig.fitted[k];
+                right[fitted + k] -= w * (rig.fitted[k] - rig.known.mount[k]);
                 if (!rig.paired()) continue;
                 double apart = rig.at[6 + k] - rig.at[3 + k];
                 w = AS_MANY_AS / sq(APART);
@@ -601,12 +675,14 @@ final class Align {
             for (int camera = 0; camera < cameras; camera++) {
                 for (Pano.Frame f : frames) {
                     if (f.camera != camera) continue;
-                    double[] now = { Math.log(f.focal / f.given), f.k1, f.k2 };
+                    Calibration known = rig.known;
+                    double[] now = { Math.log(f.focal / (f.given * known.size[camera])), f.k1 - known.k1[camera],
+                            f.k2 - known.k2[camera] };
                     for (int k = 0; k < 3; k++) {
                         int i = 3 * n + 3 * camera + k;
                         // Held as firmly as this many matches would, however many there are;
-                        // all but the second camera's size, which the phone cannot be trusted on.
-                        double w = camera > 0 && k == 0 ? 1 / sq(UNSURE) : 200 / sq(spread[k]);
+                        // all but the second camera's size, for which the phone's own figure means little.
+                        double w = camera > 0 && k == 0 ? 1 / sq(known.measured ? SURE : UNSURE) : 200 / sq(spread[k]);
                         normal[i][i] += w;
                         right[i] -= w * now[k];
                     }
@@ -629,7 +705,10 @@ final class Align {
                 Pano.Frame f = frames.get(i);
                 for (int k = 0; k < 3; k++) f.rotate(k, by[3 * i + k]);
                 for (int k = 0; k < 3; k++) change(f, 3 + k, by[3 * n + 3 * f.camera + k]);
-                if (f.camera > 0) f.focal = Math.max(SMALLEST * f.given, Math.min(LARGEST * f.given, f.focal));
+                if (f.camera > 0) {
+                    double usual = f.given * rig.known.size[1];
+                    f.focal = Math.max(SMALLEST * usual, Math.min(LARGEST * usual, f.focal));
+                }
             }
             for (int k = 0; k < 9; k++) rig.at[k] += by[lenses + k];
             for (int k = 0; k < 3; k++) rig.fitted[k] += by[fitted + k];

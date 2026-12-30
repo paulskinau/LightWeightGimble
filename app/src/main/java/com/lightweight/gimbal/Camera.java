@@ -592,7 +592,7 @@ final class Camera {
      * @param stop set to give up; nothing is then saved
      * @param finished told on the main thread whether the photo was saved
      */
-    void savePanorama(List<Panorama.Shot> shots, boolean sphere, AtomicBoolean stop,
+    void savePanorama(List<Panorama.Shot> shots, boolean sphere, Calibration known, AtomicBoolean stop,
             Consumer<Boolean> finished) {
         Location where = meta.location();
         io.post(() -> {
@@ -600,21 +600,9 @@ final class Camera {
             Uri uri = null;
             boolean saved = false;
             try {
-                // Smaller pieces where memory is short: a whole sphere is two dozen of them.
-                int piece = Runtime.getRuntime().maxMemory() >= 500L << 20 ? PIECE : PIECE * 3 / 4;
-                List<Pano.Frame> frames = new ArrayList<>();
-                for (Panorama.Shot s : shots) {
-                    check(stop);
-                    Pano.Frame f = frame(s, piece);
-                    s.jpeg = null;
-                    if (s.front) {
-                        f.camera = 1;
-                        f.weight = 0.02; // only to fill in what the main camera cannot see
-                    }
-                    frames.add(f);
-                }
+                List<Pano.Frame> frames = frames(shots, stop);
                 long started = System.currentTimeMillis();
-                Pano.Depth depth = Align.solve(frames, () -> check(stop));
+                Pano.Depth depth = Align.solve(frames, known, () -> check(stop));
                 check(stop);
                 Log.i("Gimbal", "360 photo lined up in " + (System.currentTimeMillis() - started) + " ms");
                 Pano.Result r = Pano.compose(frames, depth, WIDEST, sphere, () -> check(stop));
@@ -642,6 +630,42 @@ final class Camera {
             boolean worked = saved;
             main.post(() -> finished.accept(worked));
         });
+    }
+
+    /** Measures the cameras from the pictures of a whole 360, in the background. Saves no photo. */
+    void calibrate(List<Panorama.Shot> shots, AtomicBoolean stop, Consumer<Align.Measured> finished) {
+        io.post(() -> {
+            keep(shots);
+            Align.Measured got;
+            try {
+                got = Align.measure(frames(shots, stop), () -> check(stop));
+                Log.i("Gimbal", got.found == null ? got.fault : "Calibration " + got.found.write());
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                Log.e("Gimbal", "Cameras not measured", e);
+                got = new Align.Measured();
+                got.fault = "Could not measure from the pictures";
+            }
+            Align.Measured result = got;
+            main.post(() -> finished.accept(result));
+        });
+    }
+
+    /** The pictures of a 360, decoded, facing where the gimbal said. Frees each JPEG as it goes. */
+    private static List<Pano.Frame> frames(List<Panorama.Shot> shots, AtomicBoolean stop) throws IOException {
+        // Smaller pieces where memory is short: a whole sphere is two dozen of them.
+        int piece = Runtime.getRuntime().maxMemory() >= 500L << 20 ? PIECE : PIECE * 3 / 4;
+        List<Pano.Frame> frames = new ArrayList<>();
+        for (Panorama.Shot s : shots) {
+            check(stop);
+            Pano.Frame f = frame(s, piece);
+            s.jpeg = null;
+            if (s.front) {
+                f.camera = 1;
+                f.weight = 0.02; // only to fill in what the main camera cannot see
+            }
+            frames.add(f);
+        }
+        return frames;
     }
 
     private static void check(AtomicBoolean stop) {

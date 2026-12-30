@@ -12,6 +12,9 @@ import javax.imageio.ImageIO;
 /**
  * Stitches the source pictures a debug build kept (shots.txt and its JPEGs) on a PC, with the
  * app's own code. See docs/HARDWARE.md. Loading and the settings follow Camera.savePanorama().
+ *
+ * Arguments: the shots' folder, then either the picture to write, with optionally a calibration
+ * to start from, or the word measure, to print the calibration those shots give.
  */
 public class Stitch {
     private static final int PIECE = 2048, WIDEST = 6144;
@@ -23,7 +26,13 @@ public class Stitch {
             frames.add(load(dir, line.split(" ")));
         }
         long started = System.currentTimeMillis();
-        Pano.Depth depth = Align.solve(frames, () -> { });
+        if (args[1].equals("measure")) {
+            Align.Measured got = Align.measure(frames, () -> { });
+            System.out.println(got.found == null ? got.fault : got.found.summary() + "\n" + got.found.write());
+            return;
+        }
+        Calibration known = Calibration.read(args.length > 2 ? args[2] : null);
+        Pano.Depth depth = Align.solve(frames, known, () -> { });
         System.out.println("lined up in " + (System.currentTimeMillis() - started) + " ms");
         for (int i = 0; i < frames.size(); i++) {
             Pano.Frame f = frames.get(i);

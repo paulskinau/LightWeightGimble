@@ -31,7 +31,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -75,6 +77,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private long panoStarted, stitchStarted, panoPressed;
     private double panoProgress;
     private AtomicBoolean stitching;       // the stop flag of the stitching under way, or null
+    private boolean calibrating;           // the 360 under way is for measuring the cameras
     private double[] motionStart, motionEnd;
     private int motionLength = 1;
     private TextView wideButton;
@@ -442,16 +445,62 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             stitching.set(true);
             main.removeCallbacks(panoTick);
             panoCard.beep(ToneGenerator.TONE_PROP_NACK);
-            panoCard.show(PanoCard.OFF, "STOPPING", "\u25a0", "Will not be saved", -1);
+            panoCard.show(PanoCard.OFF, "STOPPING", "\u25a0",
+                    calibrating ? "Nothing will change" : "Will not be saved", -1);
         } else if (gimbal.angles() == null) {
             message("Connect the gimbal first");
         } else {
-            setTracking(false);
-            panoAll = prefs.getBoolean("panoAll", true);
-            // Longer for the whole sphere: there is nowhere in sight of either camera to stay.
-            countdown = panoAll ? COUNTDOWN * 2 : COUNTDOWN;
-            styleShutter();
-            countDown.run();
+            calibrating = false;
+            countToPano();
+        }
+    }
+
+    private void countToPano() {
+        setTracking(false);
+        panoAll = calibrating || prefs.getBoolean("panoAll", true); // measuring needs both cameras
+        // Longer for the whole sphere: there is nowhere in sight of either camera to stay.
+        countdown = panoAll ? COUNTDOWN * 2 : COUNTDOWN;
+        styleShutter();
+        countDown.run();
+    }
+
+    private Calibration calibration() { return Calibration.read(prefs.getString("calibration", null)); }
+
+    /** What has been measured about the cameras, measuring them, and going back to the default. */
+    private void cameras() {
+        Calibration known = calibration();
+        String now = known.measured
+                ? "Calibrated " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                        .format(new Date(prefs.getLong("calibratedAt", 0))) + ".\n" + known.summary()
+                : "Default: 360 photos start from what the phone says about its cameras.";
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("Camera calibration")
+                .setMessage(now + "\n\nCalibrating takes the pictures of a 360, about two minutes, and saves no "
+                        + "photo. Put the gimbal where there is plenty of detail all round and nothing moving, "
+                        + "then keep clear.")
+                .setPositiveButton("Calibrate", (d, i) -> calibrate())
+                .setNegativeButton("Close", null);
+        if (known.measured) {
+            dialog.setNeutralButton("Reset to default", (d, i) -> {
+                prefs.edit().remove("calibration").remove("calibratedAt").apply();
+                message("Back to the default");
+            });
+        }
+        dialog.show();
+    }
+
+    private void calibrate() {
+        if (camera.recording || motion.running() || panoBusy()) {
+            message("Finish what is under way first");
+        } else if (gimbal.angles() == null) {
+            message("Connect the gimbal first");
+        } else {
+            // From portrait by way of video, which lets go of the blur before the wide lens is chosen.
+            if (mode == PORTRAIT) setMode(VIDEO);
+            if (mode != PANO) setMode(PANO);
+            lens(false, camera.wideId() != null); // the lens a 360 uses, whatever was last chosen
+            calibrating = true;
+            countToPano();
         }
     }
 
@@ -460,7 +509,8 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         public void run() {
             panoCard.beep(ToneGenerator.TONE_PROP_BEEP);
             panoCard.show(PanoCard.WAIT, "GET CLEAR", String.valueOf(countdown),
-                    panoAll ? "Behind the phone too\nRed button stops" : "Red button stops", -1);
+                    calibrating ? "To calibrate\nRed button stops"
+                            : panoAll ? "Behind the phone too\nRed button stops" : "Red button stops", -1);
             // countdown stays above 0 through its last second, so that the button still stops it.
             if (countdown > 1) {
                 countdown--;
@@ -476,19 +526,19 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         @Override
         public void run() {
             long now = SystemClock.elapsedRealtime();
-            long stitch = prefs.getLong(timing("panoStitchMs"), PanoTime.STITCH_MS * (panoAll ? 2 : 1));
+            long stitch = prefs.getLong(stitchKey(), PanoTime.STITCH_MS * (panoAll ? 2 : 1));
             long spent = now - panoStarted, left;
             String heading, step;
             int colour;
             if (panorama.running()) {
                 left = PanoTime.capturing(prefs.getLong(timing("panoCaptureMs"), PanoTime.CAPTURE_MS * (panoAll ? 2 : 1)),
                         stitch, spent, panoTaken, panoShots);
-                heading = "TAKING 360";
+                heading = calibrating ? "CALIBRATING" : "TAKING 360";
                 step = "picture " + Math.min(panoTaken + 1, panoShots) + " of " + panoShots;
                 colour = PanoCard.BUSY;
             } else if (stitching != null) {
                 left = stitch - (now - stitchStarted);
-                heading = "STITCHING";
+                heading = calibrating ? "MEASURING" : "STITCHING";
                 step = "keep the app open";
                 colour = PanoCard.STITCH;
             } else {
@@ -521,7 +571,9 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         panoTaken = 0;
         panoProgress = 0;
         panoCard.beep(ToneGenerator.TONE_PROP_BEEP2);
-        panorama.start(view, panoAll);
+        // Measuring starts from nothing, so that one bad measurement cannot feed the next.
+        Calibration known = calibrating ? new Calibration() : calibration();
+        panorama.start(known.rearView(view), panoAll, known.selfieView);
         panoTick.run();
         styleShutter();
     };
@@ -533,7 +585,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             main.removeCallbacks(countDown);
             main.removeCallbacks(startPano);
             boolean asked = why.endsWith("stopped");
-            panoEnded(asked ? "STOPPED" : "FAILED", asked ? "Nothing was saved" : why);
+            panoEnded(asked ? "STOPPED" : "FAILED", asked ? nothing() : why);
         } else if (panorama != null) {
             panorama.cancel(why);
         }
@@ -543,12 +595,49 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
     private void panoEnded(String heading, String text) {
         main.removeCallbacks(panoTick);
         main.removeCallbacks(hideCard);
-        boolean saved = heading.equals("SAVED"), stopped = heading.equals("STOPPED");
+        boolean saved = heading.equals("SAVED") || heading.equals("CALIBRATED");
+        boolean stopped = heading.equals("STOPPED");
         panoCard.beep(saved ? ToneGenerator.TONE_PROP_ACK : ToneGenerator.TONE_PROP_NACK);
         panoCard.show(saved ? PanoCard.DONE : stopped ? PanoCard.OFF : PanoCard.BUSY, heading,
                 saved ? "\u2713" : stopped ? "\u25a0" : "\u2715", text, -1);
         if (stopped) main.postDelayed(hideCard, 3000);
         styleShutter();
+    }
+
+    private String nothing() { return calibrating ? "Nothing was changed" : "Nothing was saved"; }
+
+    private String stitchKey() { return calibrating ? "measureMs" : timing("panoStitchMs"); }
+
+    private void measure(List<Panorama.Shot> shots, AtomicBoolean stop) {
+        camera.calibrate(shots, stop, got -> {
+            stitching = null;
+            if (isDestroyed()) return; // nobody to tell
+            if (stop.get()) {
+                panoEnded("STOPPED", nothing());
+            } else if (got.found == null) {
+                panoEnded("FAILED", got.fault);
+            } else {
+                prefs.edit().putString("calibration", got.found.write())
+                        .putLong("calibratedAt", System.currentTimeMillis())
+                        .putLong(stitchKey(), SystemClock.elapsedRealtime() - stitchStarted).apply();
+                panoEnded("CALIBRATED", "Cameras measured\nSee Settings, Cameras");
+            }
+        });
+    }
+
+    private void save(List<Panorama.Shot> shots, AtomicBoolean stop) {
+        camera.savePanorama(shots, panoAll, calibration(), stop, saved -> {
+            stitching = null;
+            if (isDestroyed()) return; // nobody to tell
+            if (saved) {
+                prefs.edit().putLong(stitchKey(), SystemClock.elapsedRealtime() - stitchStarted).apply();
+                panoEnded("SAVED", "360 photo is in the Gallery");
+            } else if (stop.get()) {
+                panoEnded("STOPPED", nothing());
+            } else {
+                panoEnded("FAILED", "Could not stitch the pictures");
+            }
+        });
     }
 
     private final Runnable hideCard = () -> {
@@ -588,25 +677,15 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
             camera.apply();
             if (shots == null) {
                 boolean stopped = text.endsWith("stopped");
-                panoEnded(stopped ? "STOPPED" : "FAILED", stopped ? "Nothing was saved" : text);
+                panoEnded(stopped ? "STOPPED" : "FAILED", stopped ? nothing() : text);
                 return;
             }
             stitchStarted = SystemClock.elapsedRealtime();
             prefs.edit().putLong(timing("panoCaptureMs"), stitchStarted - panoStarted).apply();
             AtomicBoolean stop = new AtomicBoolean();
             stitching = stop;
-            camera.savePanorama(shots, panoAll, stop, saved -> {
-                stitching = null;
-                if (isDestroyed()) return; // nobody to tell
-                if (saved) {
-                    prefs.edit().putLong(timing("panoStitchMs"), SystemClock.elapsedRealtime() - stitchStarted).apply();
-                    panoEnded("SAVED", "360 photo is in the Gallery");
-                } else if (stop.get()) {
-                    panoEnded("STOPPED", "Nothing was saved");
-                } else {
-                    panoEnded("FAILED", "Could not stitch the pictures");
-                }
-            });
+            if (calibrating) measure(shots, stop);
+            else save(shots, stop);
             panoTick.run();
             styleShutter();
         }
@@ -845,6 +924,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                 })
                 .setPositiveButton("Done", null)
                 .setNeutralButton("Button guide", (dialog, i) -> Guide.show(this))
+                .setNegativeButton("Cameras", (dialog, i) -> cameras())
                 .show();
     }
 
