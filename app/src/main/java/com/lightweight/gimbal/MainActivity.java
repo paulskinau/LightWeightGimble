@@ -279,6 +279,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         panoCard = new PanoCard(this);
+        panoCard.sounds = prefs.getBoolean("panoBeeps", false);
         panoCard.setOnClickListener(v -> {
             if (!panoBusy()) panoCard.hide();
         });
@@ -791,7 +792,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         "On-screen joystick", "Track face button", "Speed button", "Zoom button", "Wide lens button",
         "Recenter button", "Light button", "Grid button", "Invert pan", "Invert tilt",
         "Save location in photos and videos", "Video stabilisation (rear camera)",
-        "360: sky and ground (off: one strip)" };
+        "360: sky and ground (off: one strip)", "360: beeps" };
 
     private boolean shown(String key) { return prefs.getBoolean("show_" + key, !key.equals("joystick")); }
 
@@ -815,6 +816,7 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
         on[HIDEABLE.length + 2] = meta.saveLocation();
         on[HIDEABLE.length + 3] = camera.stabilise;
         on[HIDEABLE.length + 4] = prefs.getBoolean("panoAll", true);
+        on[HIDEABLE.length + 5] = panoCard.sounds;
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMultiChoiceItems(SETTINGS, on, (dialog, i, checked) -> {
@@ -833,6 +835,9 @@ public final class MainActivity extends Activity implements Camera.Listener, Tex
                         camera.apply();
                     } else if (i == HIDEABLE.length + 4) {
                         prefs.edit().putBoolean("panoAll", checked).apply();
+                    } else if (i == HIDEABLE.length + 5) {
+                        panoCard.sounds = checked;
+                        prefs.edit().putBoolean("panoBeeps", checked).apply();
                     } else {
                         invertTilt = checked;
                         prefs.edit().putBoolean("invertTilt", checked).apply();

@@ -11,7 +11,8 @@ import java.util.function.Consumer;
 
 /**
  * Takes the stills for a 360 photo: recentres, then pans from one side of the gimbal's reach to
- * the other, stopping for each picture. The lens's own width covers what the gimbal cannot turn.
+ * the other, stopping for each picture. The lens's own width covers most of what the gimbal cannot
+ * turn, and the selfie camera the rest.
  */
 final class Panorama {
     interface Host {
@@ -62,13 +63,17 @@ final class Panorama {
     }
 
     private static final int TICK_MS = 100;
-    // Asked to go further, the gimbal stops at about 123 degrees each way, 40 up and 45 down
-    // (measured 2026-12-28).
-    private static final double REACH = 240, CLOSE = 3;
+    // How far the gimbal pans depends on how far it is tilted: {degrees above level, left end, right
+    // end}, a degree or so inside where it stopped when asked to go further (measured 2026-12-29,
+    // docs/HARDWARE.md). It tilts about 40 up and 45 down.
+    private static final double[][] REACH = { { -44, -137, 108 }, { -3, -123, 124 }, { 36, -102, 143 } };
+    private static final double SPAN = 247, CLOSE = 3;          // SPAN: the widest of those
+    private static final double HALF_WAY = 170;                 // with room for where it thinks it is
     // The level row aims just below level, so that reaching it never means crossing level.
     static final double[] ROWS = { -44, -3, 39 };
-    // The selfie camera's view is narrow, so two positions, overlapping the main pictures well.
-    static final double[] SELFIE = { -24, 24 };
+    // The selfie camera's view is narrow, about 46 degrees on this phone whatever it says, so two
+    // positions, near enough to overlap each other and the main pictures.
+    static final double[] SELFIE = { -18, 18 };
     private static final float CROSSING = 20;                   // degrees per second
     private static final int FIRST_MS = 2000, STEP_MS = 1000;   // time given to each move
     private static final int METER_MS = 1500;                   // for a camera to judge the light
@@ -79,7 +84,8 @@ final class Panorama {
     private final Host host;
     private State state = State.IDLE;
     private final List<Shot> shots = new ArrayList<>();
-    private double[] targets;
+    private double[][] targets;                                 // pan angles, for each row
+    private int each;                                           // how many in a row
     private double from;
     private boolean all;
     private long since, ready;
@@ -92,13 +98,38 @@ final class Panorama {
 
     boolean running() { return state != State.IDLE; }
 
-    /** Pan angles to stop at, in degrees from straight ahead, for a lens this many degrees wide. */
-    static double[] plan(double hfov) {
-        double span = Math.min(REACH, 360 - hfov + Math.max(15, hfov / 4));
-        int n = (int) Math.ceil(span / (hfov * 0.65)) + 1;
-        double[] out = new double[n];
-        for (int i = 0; i < n; i++) out[i] = -span / 2 + span * i / (n - 1);
+    /**
+     * Pan angles to stop at, in degrees from straight ahead, for a lens this many degrees wide
+     * tilted this far above level: evenly from one end of the gimbal's reach there to the other.
+     */
+    static double[] plan(double hfov, double up) {
+        double[] end = reach(up);
+        return spread(hfov, end[0], end[1]);
+    }
+
+    /**
+     * The same for a single strip, going as far to each side as the shorter side does. It is then
+     * centred on straight ahead and never meets itself behind, where it cannot be cut in one piece.
+     */
+    static double[] strip(double hfov, double up) {
+        double[] end = reach(up);
+        double far = Math.min(-end[0], end[1]);
+        return spread(hfov, -far, far);
+    }
+
+    private static double[] spread(double hfov, double from, double to) {
+        double[] out = new double[(int) Math.ceil(SPAN / (hfov * 0.65)) + 1];
+        for (int i = 0; i < out.length; i++) out[i] = from + (to - from) * i / (out.length - 1);
         return out;
+    }
+
+    /** The two ends of the pan, tilted this many degrees above level. */
+    static double[] reach(double up) {
+        int i = 0;
+        while (i < REACH.length - 2 && up > REACH[i + 1][0]) i++;
+        double[] a = REACH[i], b = REACH[i + 1];
+        double part = Math.max(0, Math.min(1, (up - a[0]) / (b[0] - a[0])));
+        return new double[] { a[1] + (b[1] - a[1]) * part, a[2] + (b[2] - a[2]) * part };
     }
 
     /**
@@ -110,7 +141,11 @@ final class Panorama {
         if (at == null) return;
         run++;
         all = everything;
-        targets = plan(hfov);
+        targets = new double[everything ? ROWS.length : 1][];
+        for (int r = 0; r < targets.length; r++) {
+            targets[r] = everything ? plan(hfov, ROWS[r]) : strip(hfov, Angle.level(at[1]));
+        }
+        each = targets[0].length;
         from = at[0];
         shots.clear();
         index = 0;
@@ -123,13 +158,13 @@ final class Panorama {
     }
 
     // With everything: the three rows, then three more from the selfie camera, facing forward,
-    // which sees the patch behind that the gimbal cannot turn far enough to show the main one.
-    private int count() { return all ? (targets.length + SELFIE.length) * ROWS.length : targets.length; }
+    // which sees the strip behind that the gimbal cannot turn far enough to show the main one.
+    private int count() { return all ? (each + SELFIE.length) * ROWS.length : each; }
 
-    private boolean selfie() { return all && index >= targets.length * ROWS.length; }
+    private boolean selfie() { return all && index >= each * ROWS.length; }
 
     private int row() {
-        return selfie() ? ROWS.length + (index - targets.length * ROWS.length) / SELFIE.length : index / targets.length;
+        return selfie() ? ROWS.length + (index - each * ROWS.length) / SELFIE.length : index / each;
     }
 
     /** Degrees above level to tilt to. The selfie rows run from the top, where the others ended. */
@@ -139,8 +174,8 @@ final class Panorama {
 
     /** Each row runs the opposite way to the one before, to save going back. */
     private double panTarget() {
-        double[] across = selfie() ? SELFIE : targets;
-        int i = (selfie() ? index - targets.length * ROWS.length : index) % across.length;
+        double[] across = selfie() ? SELFIE : targets[row()];
+        int i = (selfie() ? index - each * ROWS.length : index) % across.length;
         return across[row() % 2 == 0 ? i : across.length - 1 - i];
     }
 
@@ -174,22 +209,32 @@ final class Panorama {
             // Panned beyond the reach of speed commands (about 95 degrees), the gimbal ignores
             // them altogether, tilt included: face forward first.
             if (Math.abs(at[0]) > 45) {
-                if (++backs > 3) {
-                    end(null, "The gimbal did not turn. Is it awake?");
-                    return;
-                }
-                host.pan(0, FIRST_MS);
-                enter(State.BACK);
+                faceForward();
             } else {
                 host.move(0, up() > 0 ? CROSSING : -CROSSING);
                 enter(State.CROSS);
             }
             return;
         }
+        // Asked for a place more than half a turn away, it goes the other way, into its end stop.
+        if (at != null && Math.abs(panTarget() - at[0]) > HALF_WAY) {
+            faceForward();
+            return;
+        }
         backs = 0;
         if (all) host.aim(panTarget(), up(), ms);
         else host.pan(panTarget(), ms);
         enter(State.TURN);
+    }
+
+    /** Sends the pan to straight ahead, then carries on from there. */
+    private void faceForward() {
+        if (++backs > 3) {
+            end(null, "The gimbal did not turn. Is it awake?");
+            return;
+        }
+        host.pan(0, FIRST_MS);
+        enter(State.BACK);
     }
 
     private final Runnable tick = new Runnable() {
@@ -274,12 +319,12 @@ final class Panorama {
             end(done, "Stitching the 360 photo");
         } else {
             tries = 0;
-            if (all && index == targets.length * ROWS.length) {
+            if (all && index == each * ROWS.length) {
                 host.lock(false); // the other camera takes its own white balance
                 ready = 0;
                 enter(State.SWITCH);
             } else {
-                turn(selfie() || index % targets.length == 0 ? FIRST_MS : STEP_MS);
+                turn(selfie() || index % each == 0 ? FIRST_MS : STEP_MS);
             }
         }
     }

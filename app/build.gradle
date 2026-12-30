@@ -1,7 +1,7 @@
 plugins { id 'com.android.application' }
 
 // Raise this with every change that reaches the app, and describe it in CHANGELOG.md.
-def appVersion = '0.3'
+def appVersion = '0.16'
 
 // Which source is being built, so that any photo or video can be traced back to it.
 def git = { String... args ->
@@ -29,6 +29,7 @@ if (commit != null && changed != null) {
 def build = git('rev-list', '--count', 'HEAD') ?: '0'
 
 android {
+    testOptions { unitTests.returnDefaultValues = true } // Android's classes do nothing in tests
     namespace 'com.lightweight.gimbal'
     compileSdk 36
     defaultConfig {

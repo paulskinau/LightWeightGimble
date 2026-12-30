@@ -5,6 +5,76 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.16 (2026-12-30)
+- 360 photos: starting with the gimbal turned far to one side could leave part of the bottom missing
+- 360 photos of a single strip, taken aimed up or down, could lose part of one end
+
+## 0.15 (2026-12-30)
+- 360 photos: the lawn behind the phone could be covered in white speckles, and the sky there turn
+  grey, because the selfie camera's pictures were washed out. It now takes them no brighter than it
+  would choose to itself
+
+## 0.14 (2026-12-30)
+- 360 photos: behind the phone, rooflines and other edges could show a hazy slanted break with doubled
+  lines where the picture changed from one camera to the other. The change is now clean, though a
+  faint band can still be seen
+- 360 photos: straight up could show a starburst of rays meeting at a point. It is now a soft patch
+
+## 0.13 (2026-12-29)
+- 360 photos: the area straight behind the phone, which could show as an olive or oddly coloured
+  patch with a break in a roofline, is much narrower. The gimbal turns further when tilted, so the
+  main camera now takes most of it and the selfie camera a much narrower strip
+- 360 photos: the rows looking down and up were stopping short at one end, which left more to the
+  selfie camera
+
+## 0.12 (2026-12-29)
+
+- 360 photos: in dim light the area straight behind the phone could show as an olive patch, with
+  greenish brickwork and shade. It now stands out less, though it can still be seen
+
+## 0.11 (2026-12-29)
+
+- Gallery: 360 photos open as a view you can look around in. Drag to turn and to look up and down,
+  pinch to zoom, or press "Flat view" for the whole picture at once. They are marked 360° in the grid
+
+## 0.10 (2026-12-29)
+
+- 360 photos: behind the phone the window could look teal, shade greenish and brickwork olive.
+  The selfie camera's colours are now matched much more closely to the main camera's
+
+## 0.9 (2026-12-29)
+
+- 360 photos beeped. They are now silent unless "360: beeps" is turned on in Settings
+
+## 0.8 (2026-12-29)
+
+- 360 photos: behind the phone still looked like another picture stuck in, with the roof edge
+  doubled, despite 0.6 and 0.7. The selfie camera sees about a fifth less than the phone says, so
+  its pictures were drawn too big. How much it sees is now measured from the pictures
+- 360 photos: the lawn behind the phone was a pale, bluish patch
+- 360 photos: a thin line could show straight behind the phone, where the two selfie pictures
+  barely met. They are now taken closer together
+
+## 0.7 (2026-12-28)
+
+- 360 photos: with some lenses the selfie pictures behind the phone were still placed on their own
+- 360 photos: the selfie pictures could pull the main camera's pictures out of place
+
+## 0.6 (2026-12-28)
+
+- 360 photos: behind the phone looked like another picture pasted in, with ghosting and walls
+  seen twice. The selfie camera's pictures are now placed by the main camera's. Tried on made-up
+  pictures only so far
+
+## 0.5 (2026-12-28)
+
+- 360 photos could show patches or a green cast where one picture had to be darkened
+
+## 0.4 (2026-12-28)
+
+- 360 photos outdoors had burnt-out white patches and a green tint in the sky, mostly straight up
+  and behind the phone
+
 ## 0.3 (2026-12-28)
 
 - A build with uncommitted work was not marked `+changes`

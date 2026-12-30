@@ -22,8 +22,11 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,6 +44,7 @@ public final class GalleryActivity extends Activity {
 
     private final List<Item> items = new ArrayList<>();
     private final LruCache<Uri, Bitmap> thumbs = new LruCache<>(80);
+    private final Map<Uri, Boolean> round = new HashMap<>(); // which are 360 photos
     private final ExecutorService loader = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BaseAdapter adapter = new BaseAdapter() {
@@ -122,20 +126,33 @@ public final class GalleryActivity extends Activity {
             play.setTextColor(Color.WHITE);
             play.setShadowLayer(6, 0, 0, Color.BLACK);
             cell.addView(play, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START));
+            TextView all = new TextView(this);
+            all.setText("360°");
+            all.setTextSize(16);
+            all.setTextColor(Color.WHITE);
+            all.setShadowLayer(6, 0, 0, Color.BLACK);
+            all.setPadding(0, 0, dp(6), dp(2));
+            cell.addView(all, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
         }
         ImageView image = (ImageView) cell.getChildAt(0);
+        View all = cell.getChildAt(2);
         cell.getChildAt(1).setVisibility(item.video ? View.VISIBLE : View.GONE);
+        all.setVisibility(Boolean.TRUE.equals(round.get(item.uri)) ? View.VISIBLE : View.GONE);
         image.setTag(item.uri);
         Bitmap ready = thumbs.get(item.uri);
         image.setImageBitmap(ready);
         if (ready == null) {
             loader.execute(() -> {
+                boolean whole = !item.video && is360(item.uri);
                 try {
                     Bitmap b = getContentResolver().loadThumbnail(item.uri, new Size(320, 320), null);
                     main.post(() -> {
                         thumbs.put(item.uri, b);
+                        round.put(item.uri, whole);
                         // The cell may have been reused for another item meanwhile.
-                        if (item.uri.equals(image.getTag())) image.setImageBitmap(b);
+                        if (!item.uri.equals(image.getTag())) return;
+                        image.setImageBitmap(b);
+                        all.setVisibility(whole ? View.VISIBLE : View.GONE);
                     });
                 } catch (IOException | RuntimeException e) {
                     android.util.Log.w("Gimbal", "No thumbnail for " + item.uri, e);
@@ -143,6 +160,14 @@ public final class GalleryActivity extends Activity {
             });
         }
         return cell;
+    }
+
+    private boolean is360(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return Sphere.read(in) != null;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }

@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.BitSet;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,12 +64,25 @@ public class PanoTest {
     }
 
     @Test
-    public void planStaysWithinTheGimbalAndOverlaps() {
+    public void eachRowGoesAsFarAsTheGimbalPansAtThatTilt() {
+        assertEquals(-137, Panorama.reach(-44)[0], 0.01);
+        assertEquals(108, Panorama.reach(-44)[1], 0.01);
+        assertEquals(124, Panorama.reach(-3)[1], 0.01);
+        assertEquals(-102, Panorama.reach(39)[0], 0.01); // beyond the last measured tilt: held there
+        assertEquals(143, Panorama.reach(39)[1], 0.01);
+        assertEquals(-112.5, Panorama.reach(16.5)[0], 0.01); // and in between, in between
+    }
+
+    @Test
+    public void picturesInARowRunFromEndToEndAndOverlap() {
         for (double view : new double[] { 45, 55, 80, 100 }) {
-            double[] p = Panorama.plan(view);
-            assertTrue(p[0] >= -120 && p[p.length - 1] <= 120);
-            assertEquals(Math.min(240, 360 - view + Math.max(15, view / 4)), p[p.length - 1] - p[0], 1e-9);
-            assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
+            for (double up : Panorama.ROWS) {
+                double[] p = Panorama.plan(view, up);
+                assertEquals(Panorama.plan(view, 0).length, p.length);
+                assertEquals(Panorama.reach(up)[0], p[0], 1e-9);
+                assertEquals(Panorama.reach(up)[1], p[p.length - 1], 1e-9);
+                assertTrue("between shots " + view, p[1] - p[0] < view * 0.7);
+            }
         }
     }
 
@@ -113,6 +128,45 @@ public class PanoTest {
         assertTrue(meanError(r) < 4);
     }
 
+    /**
+     * The selfie camera only fills in, so the rim of a main picture used to give the fine detail
+     * where the selfie picture, seen from its middle, gave the colour: a haze with ghosts in it.
+     */
+    @Test
+    public void detailAndColourComeFromTheSamePictureAtTheRim() {
+        int w = 640, h = 480;
+        int[] striped = new int[w * h], plain = new int[w * h];
+        for (int i = 0; i < striped.length; i++) {
+            striped[i] = i % w / 4 % 2 == 0 ? 0xFFA8A8A8 : 0xFF585858;
+            plain[i] = 0xFF808080;
+        }
+        Pano.Frame main = new Pano.Frame(striped, w, h, w / 2, 0, 0);
+        Pano.Frame selfie = new Pano.Frame(plain, w, h, w / 2, Math.toRadians(45), 0);
+        selfie.camera = 1;
+        selfie.weight = 0.02;
+        Pano.Result r = Pano.compose(Arrays.asList(main, selfie), 6144, false);
+        // 42 to 44 degrees right: the main picture's rim, the selfie picture's middle.
+        for (double yaw = 42; yaw <= 44; yaw += 0.1) {
+            int x = (int) ((yaw + 180) / 360 * r.fullWidth) - r.left;
+            int seen = r.pixels[r.height / 2 * r.width + x] & 255;
+            assertEquals("at " + yaw, 128, seen, 6);
+        }
+    }
+
+    @Test
+    public void whatIsFilledInOverheadIsTheSameAllRoundAtTheTop() {
+        int w = 360, h = 180;
+        int[] pixels = new int[w * h];
+        BitSet filled = new BitSet();
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = i % w < w / 2 ? 0xFF000000 : 0xFFFFFFFF;
+            if (i < 10 * w) filled.set(i);
+        }
+        Pano.calm(pixels, filled, w, h);
+        for (int x = 0; x < w; x++) assertEquals(128, pixels[x] & 255, 2);
+        assertEquals("seen pixels are left alone", 0xFFFFFFFF, pixels[10 * w + 270]);
+    }
+
     @Test
     public void liftsOnlyADarkPicture() {
         int[] dark = { 0xFF000000, 0xFF202020, 0xFF202020, 0xFF202020, 0xFFFFFFFF };
@@ -136,5 +190,23 @@ public class PanoTest {
                 java.util.Arrays.copyOf(out, 4));
         assertArrayEquals(new byte[] { 1, 2, 3 }, java.util.Arrays.copyOfRange(out, 4 + length, out.length));
         assertTrue(new String(out, StandardCharsets.UTF_8).contains("FullPanoWidthPixels=\"4000\""));
+    }
+
+    @Test
+    public void colourCorrectionEasesOffTowardsWhite() {
+        assertEquals(64, Pano.toned(40, 1.6, 1), 1e-9);
+        // White stays white, so a bright sky is neither burnt out nor tinted.
+        assertEquals(255, Pano.toned(255, 1.65, 1), 1e-9);
+        assertEquals(255, Pano.toned(255, 0.9, 1), 1e-9);
+        assertEquals(200, Pano.toned(200, 1, 1), 1e-9);
+        // Darkening all three channels share is applied all the way up, leaving white neutral.
+        assertEquals(100, Pano.toned(200, 0.5, 0.5), 1e-9);
+        assertEquals(255 * 0.9, Pano.toned(255, 0.6, 0.9), 1e-9);
+        assertEquals(255 * 0.9, Pano.toned(255, 0.9, 0.9), 1e-9);
+        // Pictures with nearly the same correction come out nearly the same.
+        assertEquals(Pano.toned(200, 0.6, 0.999), Pano.toned(200, 0.6, 1), 0.5);
+        for (double gain : new double[] { 0.5, 1.65 }) {
+            for (int v = 1; v < 256; v++) assertTrue(Pano.toned(v, gain, 1) > Pano.toned(v - 1, gain, 1));
+        }
     }
 }

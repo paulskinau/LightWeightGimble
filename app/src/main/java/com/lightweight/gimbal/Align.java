@@ -41,21 +41,35 @@ final class Align {
         for (int i = 0; i < n; i++) corners[i] = corners(grey[i][0]);
         Rig rig = new Rig(frames);
         check.run();
-        // Twice: the second search starts from where the first one put the pictures.
+        // Twice: the second search starts from where the first one put the pictures. Once more if
+        // the second camera's size was still settling, as its search then looked in the wrong places.
         Pano.Depth depth = null;
         List<Match> matches = null;
-        for (double reach : new double[] { 8, 5 }) {
-            matches = match(frames, grey, corners, depth, Math.toRadians(reach), check);
+        double second = 1;
+        boolean settled = false;
+        for (int pass = 0; !settled; pass++) {
+            matches = match(frames, grey, corners, depth, Math.toRadians(pass == 0 ? 8 : 5), check);
             check.run();
             turn(frames, rig, matches);
             check.run();
-            if (reach == 5) centre(frames, matches);
+            double before = second;
+            second = secondSize(frames);
+            settled = pass == 2 || pass == 1 && Math.abs(second / before - 1) < SETTLED;
+            if (settled) centre(frames, matches);
             depth = depths(frames, matches);
         }
         bend(frames, depth, agreeing(frames, depth, matches));
         check.run();
+        tones(frames, depth);
         colour(frames, depth);
+        even(frames, depth);
         return depth;
+    }
+
+    /** The second camera's measured size as a multiple of the stated one, or 1 without one. */
+    private static double secondSize(List<Pano.Frame> frames) {
+        for (Pano.Frame f : frames) if (f.camera > 0) return f.focal / f.given;
+        return 1;
     }
 
     /**
@@ -90,6 +104,13 @@ final class Align {
     private static final class Rig {
         /** The panning arm and the tilting head in each picture, as rotations. */
         final double[][] arm, head;
+        /**
+         * For each picture from the other camera, the first camera's picture taken from the same
+         * gimbal position or the nearest to it, or -1.
+         */
+        final int[] twin;
+        /** How far the other camera is from facing exactly backwards, about its own axes. */
+        final double[] fitted = new double[3];
         /** The end of the arm, then the lens of each camera from there, in metres. */
         final double[] at = new double[9], guess = new double[9];
 
@@ -104,10 +125,32 @@ final class Align {
                 arm[i] = new Pano.Frame(null, 1, 1, 1, pan, 0).turn;
                 head[i] = new Pano.Frame(null, 1, 1, 1, pan, tilt).turn;
             }
+            twin = new int[n];
+            for (int i = 0; i < n; i++) twin[i] = frames.get(i).camera == 0 ? -1 : behind(frames, i);
             // A phone held upright has its cameras well above the middle.
             guess[4] = guess[7] = 0.06;
             System.arraycopy(guess, 0, at, 0, at.length);
             place(frames);
+        }
+
+        /** Whether there are pictures from the other camera to hold to the first's. */
+        boolean paired() { return Arrays.stream(twin).anyMatch(t -> t >= 0); }
+
+        /** The first camera's picture looking nearest to straight the other way from picture i. */
+        private static int behind(List<Pano.Frame> frames, int i) {
+            double[] t = frames.get(i).turn;
+            // With some lenses the two cameras stop at different pans, up to half a step apart.
+            double best = Math.cos(Math.toRadians(35));
+            int found = -1;
+            for (int j = 0; j < frames.size(); j++) {
+                double[] u = frames.get(j).turn;
+                double against = -(t[2] * u[2] + t[5] * u[5] + t[8] * u[8]);
+                if (frames.get(j).camera == 0 && against > best) {
+                    best = against;
+                    found = j;
+                }
+            }
+            return found;
         }
 
         void place(List<Pano.Frame> frames) {
@@ -405,6 +448,16 @@ final class Align {
     }
 
     private static final double DATA = Math.toRadians(0.3), USUAL = 0.8, VARIES = 1.0, NEAREST = 4;
+    // How well the two cameras are fitted to the phone: backwards from each other to about this,
+    // with their lenses about this far apart. Each is held as firmly as this many matches would.
+    private static final double FITTED = Math.toRadians(0.7), APART = 0.02;
+    private static final int AS_MANY_AS = 200;
+    // A phone's figure for how wide its selfie camera sees can be well out: this one's is about a
+    // fifth too wide. So the second camera's size is whatever the pictures show, within these
+    // multiples of the stated one.
+    private static final double UNSURE = 0.25, SMALLEST = 0.8, LARGEST = 1.4, SETTLED = 0.03;
+    // What the first camera's right, up and ahead are to the other, which faces the other way.
+    private static final double[] MIRROR = { -1, 1, -1 };
 
     /**
      * Turns each picture, moves the lenses and adjusts each camera's focal length and distortion
@@ -413,7 +466,7 @@ final class Align {
      */
     private static void turn(List<Pano.Frame> frames, Rig rig, List<Match> matches) {
         int n = frames.size();
-        int cameras = 2, lenses = 3 * n + 3 * cameras, size = lenses + 9;
+        int cameras = 2, lenses = 3 * n + 3 * cameras, fitted = lenses + 9, size = fitted + 3;
         double[] sigma = { Math.toRadians(2), Math.toRadians(2), Math.toRadians(1) };
         double[] loose = { 0.04, 0.001, 0.04, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05 };
         double[] scale = { 3, 3, 3, 3, 1.5, 1.5, 1.5, 0.8, 0.8, 0.8, 0.4, 0.4, 0.4, 0.3, 0.3, 0.3, 0.3, 0.3 };
@@ -452,6 +505,9 @@ final class Align {
                         // Two pictures from one camera share its lens, so change both together.
                         boolean both = pa == pb;
                         if (both && one == b) continue;
+                        // The first camera's pictures are the reference: what the other shares
+                        // with them places the other's, and never moves them.
+                        if (k < 3 && a.camera != b.camera && one.camera == 0) continue;
                         change(one, k, nudge);
                         if (both) change(b, k, nudge);
                         boolean got = error(a, b, m, m.near, moved);
@@ -499,12 +555,47 @@ final class Align {
                 m.stiff = stiff;
             }
             // Stay near what the gimbal and the camera said unless the pictures say otherwise.
+            // The other camera is fixed to the same phone, so it is out by just what its twin is,
+            // seen from behind, and by how it is fitted. By itself it has too little to go on:
+            // much of what it sees is dark or plain, and the angle it is out by can be mistaken
+            // for things being close.
             for (int i = 0; i < n; i++) {
                 double[] from = frames.get(i).turned();
-                for (int k = 0; k < 3; k++) {
-                    normal[3 * i + k][3 * i + k] += 1 / sq(sigma[k]);
-                    right[3 * i + k] -= from[k] / sq(sigma[k]);
+                int twin = rig.twin[i];
+                if (twin < 0) {
+                    for (int k = 0; k < 3; k++) {
+                        normal[3 * i + k][3 * i + k] += 1 / sq(sigma[k]);
+                        right[3 * i + k] -= from[k] / sq(sigma[k]);
+                    }
+                    continue;
                 }
+                double[] theirs = frames.get(twin).turned();
+                for (int k = 0; k < 3; k++) {
+                    double off = from[k] - MIRROR[k] * theirs[k] - rig.fitted[k];
+                    double w = AS_MANY_AS / sq(DATA);
+                    int own = 3 * i + k, shared = fitted + k;
+                    normal[own][own] += w;
+                    normal[shared][shared] += w;
+                    normal[own][shared] -= w;
+                    normal[shared][own] -= w;
+                    right[own] -= w * off;
+                    right[shared] += w * off;
+                }
+            }
+            for (int k = 0; k < 3; k++) {
+                double w = AS_MANY_AS / sq(FITTED);
+                normal[fitted + k][fitted + k] += w;
+                right[fitted + k] -= w * rig.fitted[k];
+                if (!rig.paired()) continue;
+                double apart = rig.at[6 + k] - rig.at[3 + k];
+                w = AS_MANY_AS / sq(APART);
+                int one = lenses + 3 + k, other = lenses + 6 + k;
+                normal[one][one] += w;
+                normal[other][other] += w;
+                normal[one][other] -= w;
+                normal[other][one] -= w;
+                right[other] -= w * apart;
+                right[one] += w * apart;
             }
             double[] spread = { 0.02, 0.06, 0.03 };
             for (int camera = 0; camera < cameras; camera++) {
@@ -513,9 +604,10 @@ final class Align {
                     double[] now = { Math.log(f.focal / f.given), f.k1, f.k2 };
                     for (int k = 0; k < 3; k++) {
                         int i = 3 * n + 3 * camera + k;
-                        // Held as firmly as this many matches would, however many there are.
-                        double w = 200 / sq(spread[k]);
-                        normal[i][i] += w * sq(DATA) / sq(DATA);
+                        // Held as firmly as this many matches would, however many there are;
+                        // all but the second camera's size, which the phone cannot be trusted on.
+                        double w = camera > 0 && k == 0 ? 1 / sq(UNSURE) : 200 / sq(spread[k]);
+                        normal[i][i] += w;
                         right[i] -= w * now[k];
                     }
                     break;
@@ -537,8 +629,10 @@ final class Align {
                 Pano.Frame f = frames.get(i);
                 for (int k = 0; k < 3; k++) f.rotate(k, by[3 * i + k]);
                 for (int k = 0; k < 3; k++) change(f, 3 + k, by[3 * n + 3 * f.camera + k]);
+                if (f.camera > 0) f.focal = Math.max(SMALLEST * f.given, Math.min(LARGEST * f.given, f.focal));
             }
             for (int k = 0; k < 9; k++) rig.at[k] += by[lenses + k];
+            for (int k = 0; k < 3; k++) rig.fitted[k] += by[fitted + k];
             rig.place(frames);
         }
     }
@@ -855,6 +949,165 @@ final class Align {
 
     // ---- colour ----
 
+    // The other camera's colours are redrawn through a table with this many points a side. How
+    // alike neighbouring points are held, and how near to adding nothing, for each thousand places.
+    private static final int TINTS = 5;
+    private static final double ALIKE = 0.3, HELD = 0.003;
+    // How far apart the places are at which a picture's change of colour is worked out, in pixels.
+    private static final int CELL = 12;
+
+    /**
+     * The other camera sees colour its own way: it mixes the colours differently, and by different
+     * amounts in the dark and the light. So its pictures are redrawn through a table of what to add
+     * to each colour, fitted to what both cameras saw of the same places.
+     */
+    private static void tones(List<Pano.Frame> frames, Pano.Depth depth) {
+        List<double[]> places = places(frames, depth);
+        if (places.size() < 200) return; // too little in common to go by
+        double[][] table = tint(places);
+        frames.parallelStream().filter(a -> a.camera != 0)
+                .forEach(a -> redraw(a.pixels, a.width, a.height, table));
+    }
+
+    /** The colour of patches of the scene as the other camera saw them, then as the first did. */
+    private static List<double[]> places(List<Pano.Frame> frames, Pano.Depth depth) {
+        List<double[]> places = new ArrayList<>();
+        double[] at = new double[2];
+        for (Pano.Frame a : frames) {
+            if (a.camera == 0) continue;
+            for (Pano.Frame b : frames) {
+                if (b.camera != 0 || apart(a, b) > a.halfDiagonal() + b.halfDiagonal()) continue;
+                // The same patch of the scene from both.
+                int reach = (int) Math.max(1, Math.round(6 * b.focal / a.focal));
+                for (int y = 8; y < a.height - 8; y += 20) {
+                    for (int x = 8; x < a.width - 8; x += 20) {
+                        if (!across(a, x, y, b, nearness(a, x, y, depth), at)) continue;
+                        int u = (int) at[0], v = (int) at[1];
+                        if (at[0] < reach || at[1] < reach || u >= b.width - reach || v >= b.height - reach) continue;
+                        double[] place = new double[6];
+                        mean(a, x, y, 6, place, 0);
+                        mean(b, u, v, reach, place, 3);
+                        places.add(place);
+                    }
+                }
+            }
+        }
+        return places;
+    }
+
+    /** Adds to out the average colour of the pixels up to this far each way from one of them. */
+    private static void mean(Pano.Frame f, int x, int y, int reach, double[] out, int from) {
+        for (int v = y - reach; v <= y + reach; v++) {
+            for (int u = x - reach; u <= x + reach; u++) {
+                int p = f.pixels[v * f.width + u];
+                for (int c = 0; c < 3; c++) out[from + c] += p >> 16 - 8 * c & 255;
+            }
+        }
+        for (int c = 0; c < 3; c++) out[from + c] /= (2 * reach + 1) * (2 * reach + 1);
+    }
+
+    /** The table's eight points round a colour, and the share each has in it. */
+    private static void around(int red, int green, int blue, int[] at, double[] share) {
+        double step = (TINTS - 1) / 255.0, r = red * step, g = green * step, b = blue * step;
+        int x = Math.min(TINTS - 2, (int) r), y = Math.min(TINTS - 2, (int) g), z = Math.min(TINTS - 2, (int) b);
+        for (int k = 0; k < 8; k++) {
+            int i = k >> 2, j = k >> 1 & 1, l = k & 1;
+            at[k] = ((x + i) * TINTS + y + j) * TINTS + z + l;
+            share[k] = (i == 1 ? r - x : 1 - r + x) * (j == 1 ? g - y : 1 - g + y) * (l == 1 ? b - z : 1 - b + z);
+        }
+    }
+
+    /**
+     * What to add to each colour of the other camera's to make it the first's, at points spread
+     * evenly through all colours. Neighbouring points are held alike and all of them near to adding
+     * nothing, black and white firmly, so that it stays gentle where there is nothing to go by.
+     *
+     * @param places each place's colour as the other camera saw it, then as the first did
+     */
+    static double[][] tint(List<double[]> places) {
+        int size = TINTS * TINTS * TINTS;
+        double per = places.size() / 1000.0;
+        double[][] table = new double[3][size];
+        int[] at = new int[8];
+        double[] share = new double[8];
+        for (int c = 0; c < 3; c++) {
+            // Over again, so that places found to be far out count for less.
+            for (int round = 0; round < 3; round++) {
+                double[][] normal = new double[size][size];
+                double[] right = new double[size];
+                for (double[] p : places) {
+                    around((int) Math.round(p[0]), (int) Math.round(p[1]), (int) Math.round(p[2]), at, share);
+                    double want = p[3 + c] - p[c], off = -want;
+                    for (int k = 0; k < 8; k++) off += share[k] * table[c][at[k]];
+                    double w = 1 / Math.max(1, Math.abs(off) / 10);
+                    for (int i = 0; i < 8; i++) {
+                        right[at[i]] += w * share[i] * want;
+                        for (int j = 0; j < 8; j++) normal[at[i]][at[j]] += w * share[i] * share[j];
+                    }
+                }
+                for (int i = 0; i < size; i++) {
+                    normal[i][i] += (i == 0 || i == size - 1 ? 1000 : 1) * HELD * per;
+                    for (int step = 1; step < size; step *= TINTS) {
+                        if (i / step % TINTS == TINTS - 1) continue;
+                        double w = ALIKE * per;
+                        normal[i][i] += w;
+                        normal[i + step][i + step] += w;
+                        normal[i + step][i] -= w;
+                        normal[i][i + step] -= w;
+                    }
+                }
+                table[c] = solve(normal, right);
+            }
+        }
+        return table;
+    }
+
+    /**
+     * Redraws pixels through the table. Each is scaled as the average colour round it would be, so
+     * that the detail in it stays as it was: the table is fitted to averages, and put to single
+     * pixels it smears them.
+     */
+    static void redraw(int[] pixels, int width, int height, double[][] table) {
+        int across = width / CELL + 2, down = height / CELL + 2;
+        double[][] scale = new double[across * down][3];
+        int[] at = new int[8];
+        double[] share = new double[8];
+        for (int j = 0; j < down; j++) {
+            for (int i = 0; i < across; i++) {
+                int x = Math.min(width - 1, i * CELL), y = Math.min(height - 1, j * CELL), count = 0;
+                double[] average = new double[3];
+                for (int v = Math.max(0, y - CELL / 2); v <= Math.min(height - 1, y + CELL / 2); v++) {
+                    for (int u = Math.max(0, x - CELL / 2); u <= Math.min(width - 1, x + CELL / 2); u++, count++) {
+                        int p = pixels[v * width + u];
+                        for (int c = 0; c < 3; c++) average[c] += p >> 16 - 8 * c & 255;
+                    }
+                }
+                for (int c = 0; c < 3; c++) average[c] /= count;
+                around((int) Math.round(average[0]), (int) Math.round(average[1]), (int) Math.round(average[2]),
+                        at, share);
+                for (int c = 0; c < 3; c++) {
+                    double add = 0;
+                    for (int k = 0; k < 8; k++) add += share[k] * table[c][at[k]];
+                    // The 4 keeps a very dark patch from being scaled without limit.
+                    scale[j * across + i][c] = Math.max(0, average[c] + add + 4) / (average[c] + 4);
+                }
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int i = x / CELL, j = y / CELL, here = j * across + i;
+                double a = (x - i * CELL) / (double) CELL, b = (y - j * CELL) / (double) CELL;
+                int p = pixels[y * width + x], out = 0xFF000000;
+                for (int c = 0; c < 3; c++) {
+                    double by = (scale[here][c] * (1 - a) + scale[here + 1][c] * a) * (1 - b)
+                            + (scale[here + across][c] * (1 - a) + scale[here + across + 1][c] * a) * b;
+                    out |= (int) Math.min(255, Math.round((p >> 16 - 8 * c & 255) * by)) << 16 - 8 * c;
+                }
+                pixels[y * width + x] = out;
+            }
+        }
+    }
+
     /**
      * Brightens or darkens each channel of each picture until they agree where they overlap.
      * The first camera's pictures were all exposed alike, so are held much closer to as they
@@ -903,6 +1156,178 @@ final class Align {
             for (int i = 0; i < n; i++) normal[c][i][i] += frames.get(i).camera == 0 ? 400 : 5;
             double[] log = solve(normal[c], right[c]);
             for (int i = 0; i < n; i++) frames.get(i).gain[c] = (float) Math.exp(Math.max(-0.7, Math.min(0.5, log[i])));
+        }
+    }
+
+    // What still differs between the cameras is smoothed over a grid on the sphere with this many
+    // points round it and from the top to the bottom.
+    private static final int ROUND = 72, RINGS = 37;
+    // It is taken out in full up to this light a tone, then less and less, so that white stays white.
+    private static final double LIGHT = 180;
+
+    /**
+     * No one table makes up for what differs from one part of the other camera's picture to
+     * another, and the area only it saw then stands out as a patch. So what still differs is noted
+     * in each direction where both cameras saw, carried smoothly across where only the other did,
+     * and taken out of its pictures.
+     */
+    static void even(List<Pano.Frame> frames, Pano.Depth depth) {
+        List<double[]> seen = stillDiffering(frames, depth);
+        if (seen.size() < 200) return;
+        double[][] field = smooth(seen);
+        frames.parallelStream().filter(a -> a.camera != 0).forEach(a -> evenOut(a, field));
+    }
+
+    /**
+     * For patches both cameras saw: the direction, as a place on the grid, then by how much the
+     * first camera's red, green and blue exceed the other's, as logarithms.
+     */
+    private static List<double[]> stillDiffering(List<Pano.Frame> frames, Pano.Depth depth) {
+        List<double[]> seen = new ArrayList<>();
+        double[] at = new double[2], d = new double[3], mine = new double[3], theirs = new double[3];
+        for (Pano.Frame a : frames) {
+            if (a.camera == 0) continue;
+            for (Pano.Frame b : frames) {
+                if (b.camera != 0 || apart(a, b) > a.halfDiagonal() + b.halfDiagonal()) continue;
+                int reach = (int) Math.max(1, Math.round(6 * b.focal / a.focal));
+                for (int y = 8; y < a.height - 8; y += 16) {
+                    for (int x = 8; x < a.width - 8; x += 16) {
+                        if (!across(a, x, y, b, nearness(a, x, y, depth), at)) continue;
+                        int u = (int) at[0], v = (int) at[1];
+                        if (at[0] < reach || at[1] < reach || u >= b.width - reach || v >= b.height - reach) continue;
+                        Arrays.fill(mine, 0);
+                        Arrays.fill(theirs, 0);
+                        mean(a, x, y, 6, mine, 0);
+                        mean(b, u, v, reach, theirs, 0);
+                        if (tooFar(mine) || tooFar(theirs)) continue;
+                        a.look(x, y, d);
+                        double[] one = new double[5];
+                        onGrid(d, one);
+                        double mineShared = shared(a.gain), theirsShared = shared(b.gain);
+                        for (int c = 0; c < 3; c++) {
+                            double was = Pano.toned(mine[c], a.gain[c], mineShared);
+                            double is = Pano.toned(theirs[c], b.gain[c], theirsShared);
+                            one[2 + c] = Math.max(-0.7, Math.min(0.7, Math.log((is + 4) / (was + 4))));
+                        }
+                        seen.add(one);
+                    }
+                }
+            }
+        }
+        return seen;
+    }
+
+    private static boolean tooFar(double[] colour) {
+        return colour[0] > 245 || colour[1] > 245 || colour[2] > 245 || colour[0] + colour[1] + colour[2] < 15;
+    }
+
+    private static double shared(float[] gain) {
+        return Math.min(1, Math.max(gain[0], Math.max(gain[1], gain[2])));
+    }
+
+    /** Where a direction lies on the grid: round from straight behind, and down from the top. */
+    private static void onGrid(double[] d, double[] out) {
+        out[0] = (Math.atan2(d[0], d[2]) / (2 * Math.PI) + 0.5) * ROUND;
+        out[1] = (0.5 - Math.asin(Math.max(-1, Math.min(1, d[1]))) / Math.PI) * (RINGS - 1);
+    }
+
+    /** The four grid points around a place, and the share each has in it. */
+    private static void between(double round, double ring, int[] at, double[] share) {
+        int x = (int) Math.floor(round), y = Math.min(RINGS - 2, (int) ring);
+        double fx = round - x, fy = ring - y;
+        for (int k = 0; k < 4; k++) {
+            int i = k & 1, j = k >> 1;
+            at[k] = (y + j) * ROUND + Math.floorMod(x + i, ROUND);
+            share[k] = (i == 1 ? fx : 1 - fx) * (j == 1 ? fy : 1 - fy);
+        }
+    }
+
+    /**
+     * The smoothest values on the grid that keep close to what was seen. Where nothing was, they
+     * run evenly between what was seen around.
+     */
+    private static double[][] smooth(List<double[]> seen) {
+        int size = ROUND * RINGS;
+        double[][] field = new double[3][size];
+        int[] at = new int[4];
+        double[] share = new double[4];
+        // Twice, so that patches found to be far out count for less the second time.
+        for (int pass = 0; pass < 2; pass++) {
+            double[] weight = new double[size];
+            double[][] sum = new double[3][size];
+            for (double[] one : seen) {
+                between(one[0], one[1], at, share);
+                double off = 0;
+                if (pass > 0) {
+                    for (int c = 0; c < 3; c++) {
+                        double here = 0;
+                        for (int k = 0; k < 4; k++) here += share[k] * field[c][at[k]];
+                        off = Math.max(off, Math.abs(one[2 + c] - here));
+                    }
+                }
+                double w = 1 / Math.max(1, off / 0.15);
+                for (int k = 0; k < 4; k++) {
+                    weight[at[k]] += w * share[k];
+                    for (int c = 0; c < 3; c++) sum[c][at[k]] += w * share[k] * one[2 + c];
+                }
+            }
+            for (int c = 0; c < 3; c++) {
+                double[] f = field[c];
+                for (int again = 0; again < 600; again++) {
+                    for (int n = 0; n < size; n++) {
+                        int x = n % ROUND, y = n / ROUND;
+                        double held = Math.min(1, weight[n] / 20);
+                        double total = weight[n] > 0 ? held * sum[c][n] / weight[n] : 0;
+                        double of = held + 1e-5; // next to nothing, so that it can be solved
+                        total += f[y * ROUND + (x + 1) % ROUND] + f[y * ROUND + (x + ROUND - 1) % ROUND];
+                        of += 2;
+                        if (y > 0) { total += f[n - ROUND]; of++; }
+                        if (y < RINGS - 1) { total += f[n + ROUND]; of++; }
+                        f[n] += 1.8 * (total / of - f[n]); // past the mark, to get there sooner
+                    }
+                }
+            }
+        }
+        return field;
+    }
+
+    /** Takes the difference out of one picture, worked out every few pixels and run between. */
+    private static void evenOut(Pano.Frame a, double[][] field) {
+        int across = a.width / CELL + 2, down = a.height / CELL + 2;
+        double[][] scale = new double[across * down][3];
+        double[] d = new double[3], place = new double[2], share = new double[4];
+        int[] at = new int[4];
+        for (int j = 0; j < down; j++) {
+            for (int i = 0; i < across; i++) {
+                a.look(Math.min(a.width - 1, i * CELL), Math.min(a.height - 1, j * CELL), d);
+                onGrid(d, place);
+                between(place[0], place[1], at, share);
+                for (int c = 0; c < 3; c++) {
+                    double value = 0;
+                    for (int k = 0; k < 4; k++) value += share[k] * field[c][at[k]];
+                    // No further than keeps the lightest tones in their order.
+                    scale[j * across + i][c] = Math.exp(Math.max(-0.35, Math.min(0.3, value)));
+                }
+            }
+        }
+        double[] by = new double[3];
+        for (int y = 0; y < a.height; y++) {
+            for (int x = 0; x < a.width; x++) {
+                int i = x / CELL, j = y / CELL, here = j * across + i;
+                double fx = (x - i * CELL) / (double) CELL, fy = (y - j * CELL) / (double) CELL;
+                for (int c = 0; c < 3; c++) {
+                    by[c] = (scale[here][c] * (1 - fx) + scale[here + 1][c] * fx) * (1 - fy)
+                            + (scale[here + across][c] * (1 - fx) + scale[here + across + 1][c] * fx) * fy;
+                }
+                int p = a.pixels[y * a.width + x], out = 0xFF000000;
+                for (int c = 0; c < 3; c++) {
+                    double v = p >> 16 - 8 * c & 255;
+                    double to = v <= LIGHT ? v * by[c]
+                            : LIGHT * by[c] + (v - LIGHT) * (255 - LIGHT * by[c]) / (255 - LIGHT);
+                    out |= (int) Math.min(255, to + 0.5) << 16 - 8 * c;
+                }
+                a.pixels[y * a.width + x] = out;
+            }
         }
     }
 
