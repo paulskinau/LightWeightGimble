@@ -106,6 +106,8 @@ right is positive, pitch **down** is positive.
   The "123 each way" noted on 2026-12-28 holds only when level. Up to 0.12 the 360 asked for +-120 in
   every row: the top row stopped at -102 and the bottom row at +108, and nothing noticed (`shots.txt`).
   Relative moves (modes `0x04` and `0x00`) go no further than angle commands.
+  In a real 360 (2026-12-30) it stopped at -131 looking 44 down when asked for -137, and reached
+  +142.9 looking up with only 30 of tilt when asked for 39.
 - Tilt reaches about **40 up and 45 down** (49 down measured; up stopped at 36 facing ahead, and 42
   has been logged panned 72).
 - Asked by angle for a place round the back (+160 while at -138), it did not move: it goes the short
@@ -185,6 +187,13 @@ From `adb shell dumpsys media.camera`, which works with the phone locked (2026-1
   by different amounts in different parts of the picture.
 - It has no stabilisation.
 
+### The ultra-wide darkens towards its corners
+
+Measured by comparing the same spot seen near the middle of one picture and further out in another,
+in four 360s (2026-12-29 and 30, JPEG values): beyond half way to a corner it falls off, to about
+13% darker in green, 10% in blue and 9% in red at the very corner. Its hazy corners also showed at a
+seam, but making up for the darkening did **not** remove that (see the stitching table).
+
 ### Other behaviour
 
 - A still capture with background blur on **stalls and never arrives**, whatever the size. The
@@ -205,9 +214,9 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
   at -18 and 18 in each row, which look backwards with the tilt reversed. 24 pictures. The level row
   aims just below level so as never to cross it.
 - Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
-  rows, which stopped short). Since 0.13 it should cover all but a diagonal strip behind, mostly 9 to
-  14 degrees wide and 22 just below level (first put at "about 10", which was too low). Computed from
-  the pan limits for a 79 x 96 degree view (2026-12-30), **not yet tried in a real 360**.
+  rows, which stopped short). Since 0.13 it covers all but a diagonal strip behind: mostly 9 to 14
+  degrees wide and 22 just below level, computed from the pan limits for a 79 x 96 degree view. In the
+  first real 360 with it (2026-12-30, bright garden) the olive patch had gone.
 - **Landscape**, computed the same way, **not tried**, and assuming the pan limits are the same with
   the phone on its side (not measured). Main camera only:
 
@@ -227,7 +236,7 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
 - A run takes a few seconds per picture, plus stitching: about 2 to 2.5 minutes in all.
 - What it cannot reach: a little around straight down (the tripod's legs show there, as they
   should) and straight up, where at best the edges of the top pictures reach; any gap is filled with
-  soft colour.
+  soft colour, averaged round the circle near the pole.
 
 ### What stitching it taught
 
@@ -246,19 +255,23 @@ Kept so as not to try these again.
 | The table applied pixel by pixel | grass smeared | scale each pixel as the average round it would be |
 | One table for the whole picture | olive patch in dim light | carry what still differs smoothly across, by direction |
 | The ease-off-to-white curve for that step | only a quarter of it applied: the curve fades from 80 | apply in full up to 180 |
+| Detail and broad colour choosing their picture by different measures | where main met selfie, a hazy slanted break with doubled lines: detail from a main picture's rim on colour from the selfie picture | detail by middle x square root of weight, matching colour's weight x middle^2 (0.14) |
+| Making up for the ultra-wide's darker corners, fitted from the overlaps | the break at the main-selfie seam stayed | left out of the app; the cause was the row above |
+| Filling unseen sky from the pixels beside it | rays meeting at a point straight up | average what was filled round the circle within 20 degrees of a pole (0.14) |
 
 Judge changes by **looking** at the rendered view as well as by numbers: an average colour score
 missed smeared grass. Compare colours with the per-picture gains applied, or the numbers mislead.
 
-**Still open** (2026-12-29).
+**Still open** (2026-12-30).
 
-- The worst faults are where the selfie camera is used. Selfie and main pictures disagree by a median
-  0.96 degrees (main and main: 0.14), and the roofline breaks where they meet: clear in the 11:43 and
-  19:34 garden shots, faint at 18:24. 0.13 should narrow that area to a strip; not yet seen.
-- In dim light the selfie camera records little colour, so the area behind is plain to see, most of
-  all looking down. More exposure or a different white balance for its pictures might help; neither
-  has been tried. 360s taken in good light are much better.
-- There is a faint mark straight up, where only the edges of the top pictures reach.
+- Behind, where only the selfie camera saw, a faint band remains: most visible on a roofline high up,
+  where it is a little darker and crisper than the hazy rims of the main pictures either side. Selfie
+  and main pictures still line up worse than main ones among themselves (median 0.52 against 0.16
+  degrees on 2026-12-30, 0.96 against 0.14 on the 29th).
+- In dim light the selfie camera records little colour, so that band is plain to see, most of all
+  looking down. More exposure or a different white balance for its pictures might help; neither has
+  been tried. 360s taken in good light are much better.
+- Straight up there can be a soft patch where nothing was seen.
 
 ## Working with the devices
 

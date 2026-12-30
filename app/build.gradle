@@ -1,7 +1,7 @@
 plugins { id 'com.android.application' }
 
 // Raise this with every change that reaches the app, and describe it in CHANGELOG.md.
-def appVersion = '0.13'
+def appVersion = '0.14'
 
 // Which source is being built, so that any photo or video can be traced back to it.
 def git = { String... args ->

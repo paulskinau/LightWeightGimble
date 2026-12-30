@@ -5,6 +5,12 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.14 (2026-12-30)
+- 360 photos: behind the phone, rooflines and other edges could show a hazy slanted break with doubled
+  lines where the picture changed from one camera to the other. The change is now clean, though a
+  faint band can still be seen
+- 360 photos: straight up could show a starburst of rays meeting at a point. It is now a soft patch
+
 ## 0.13 (2026-12-29)
 - 360 photos: the area straight behind the phone, which could show as an olive or oddly coloured
   patch with a break in a roofline, is much narrower. The gimbal turns further when tilted, so the

@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.BitSet;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -124,6 +126,45 @@ public class PanoTest {
         Pano.Result r = Pano.compose(frames(0, 0).subList(0, 3), 6144, false);
         assertTrue(r.width < r.fullWidth * 3 / 4);
         assertTrue(meanError(r) < 4);
+    }
+
+    /**
+     * The selfie camera only fills in, so the rim of a main picture used to give the fine detail
+     * where the selfie picture, seen from its middle, gave the colour: a haze with ghosts in it.
+     */
+    @Test
+    public void detailAndColourComeFromTheSamePictureAtTheRim() {
+        int w = 640, h = 480;
+        int[] striped = new int[w * h], plain = new int[w * h];
+        for (int i = 0; i < striped.length; i++) {
+            striped[i] = i % w / 4 % 2 == 0 ? 0xFFA8A8A8 : 0xFF585858;
+            plain[i] = 0xFF808080;
+        }
+        Pano.Frame main = new Pano.Frame(striped, w, h, w / 2, 0, 0);
+        Pano.Frame selfie = new Pano.Frame(plain, w, h, w / 2, Math.toRadians(45), 0);
+        selfie.camera = 1;
+        selfie.weight = 0.02;
+        Pano.Result r = Pano.compose(Arrays.asList(main, selfie), 6144, false);
+        // 42 to 44 degrees right: the main picture's rim, the selfie picture's middle.
+        for (double yaw = 42; yaw <= 44; yaw += 0.1) {
+            int x = (int) ((yaw + 180) / 360 * r.fullWidth) - r.left;
+            int seen = r.pixels[r.height / 2 * r.width + x] & 255;
+            assertEquals("at " + yaw, 128, seen, 6);
+        }
+    }
+
+    @Test
+    public void whatIsFilledInOverheadIsTheSameAllRoundAtTheTop() {
+        int w = 360, h = 180;
+        int[] pixels = new int[w * h];
+        BitSet filled = new BitSet();
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = i % w < w / 2 ? 0xFF000000 : 0xFFFFFFFF;
+            if (i < 10 * w) filled.set(i);
+        }
+        Pano.calm(pixels, filled, w, h);
+        for (int x = 0; x < w; x++) assertEquals(128, pixels[x] & 255, 2);
+        assertEquals("seen pixels are left alone", 0xFFFFFFFF, pixels[10 * w + 270]);
     }
 
     @Test

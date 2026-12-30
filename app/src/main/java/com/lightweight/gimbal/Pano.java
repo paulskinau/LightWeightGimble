@@ -1,6 +1,7 @@
 package com.lightweight.gimbal;
 
 import java.nio.charset.StandardCharsets;
+import java.util.BitSet;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -289,7 +290,9 @@ final class Pano {
                     // Nearest the middle of a picture is where it is at its best.
                     middle[count] = (1 - Math.abs(2 * at[0] / (f.width - 1) - 1))
                             * (1 - Math.abs(2 * at[1] / (f.height - 1) - 1)) + 1e-6;
-                    best = Math.max(best, middle[count] * f.weight);
+                    // Broad colour goes by weight x middle^2, so detail goes by its square root: where
+                    // the two chose different pictures, one from each made a haze with ghosts in it.
+                    best = Math.max(best, middle[count] * Math.sqrt(f.weight));
                     count++;
                 }
                 if (count == 0) continue;
@@ -300,7 +303,7 @@ final class Pano {
                     Frame small = broad[who[k]];
                     double w = middle[k] * middle[k] * f.weight;
                     // Detail from the best, shared only where another is nearly as good.
-                    double d = Math.max(0, middle[k] * f.weight / best - 0.85);
+                    double d = Math.max(0, middle[k] * Math.sqrt(f.weight) / best - 0.85);
                     int by = f.width / small.width;
                     colours(small, Math.max(0, Math.min(small.width - 1, (us[k] + 0.5) / by - 0.5)),
                             Math.max(0, Math.min(small.height - 1, (vs[k] + 0.5) / by - 0.5)), smooth);
@@ -324,7 +327,10 @@ final class Pano {
         int left = 0, top = 0, width = fullWidth, height = fullHeight;
         if (sphere) {
             // Soft colour from all around, so that there is no black hole to look into.
+            BitSet unseen = new BitSet(all.length);
+            for (int i = 0; i < all.length; i++) if (all[i] == 0) unseen.set(i);
             fill(all, fullWidth, fullHeight);
+            calm(all, unseen, fullWidth, fullHeight);
         } else {
             // The columns seen at the height the camera pointed, then the rows nearly all of them have.
             double middle = 0;
@@ -363,6 +369,35 @@ final class Pano {
         r.left = left;
         r.top = top;
         return r;
+    }
+
+    /**
+     * Towards the top and bottom a row of the sphere goes round a smaller and smaller circle, so
+     * what was filled in there showed as rays meeting at a point. This averages it round the circle.
+     */
+    static void calm(int[] pixels, BitSet filled, int width, int height) {
+        long[] sum = new long[3 * (width + 1)];
+        for (int y = 0; y < height; y++) {
+            double round = Math.sin(Math.PI * (y + 0.5) / height); // the circle, against the middle row's
+            if (round > 0.35) continue;                            // further than 20 degrees from a pole
+            // The same four degrees of the sphere each way, so ever more of the row, up to all of it.
+            int reach = (int) Math.min((width - 1) / 2, width * 4 / 360 / round);
+            for (int x = 0; x < width; x++) {
+                int p = pixels[y * width + x];
+                for (int c = 0; c < 3; c++) sum[3 * x + 3 + c] = sum[3 * x + c] + (p >> 16 - 8 * c & 255);
+            }
+            for (int x = 0; x < width; x++) {
+                if (!filled.get(y * width + x)) continue;
+                int from = x - reach, to = x + reach + 1, out = 0xFF000000;
+                for (int c = 0; c < 3; c++) {
+                    long total = sum[3 * Math.min(width, to) + c] - sum[3 * Math.max(0, from) + c];
+                    if (from < 0) total += sum[3 * width + c] - sum[3 * (width + from) + c];
+                    if (to > width) total += sum[3 * (to - width) + c];
+                    out |= (int) ((total + reach) / (2 * reach + 1)) << 16 - 8 * c;
+                }
+                pixels[y * width + x] = out;
+            }
+        }
     }
 
     /** Gives each unseen pixel (0) a colour from ever larger areas around it. */
