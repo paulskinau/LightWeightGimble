@@ -221,7 +221,8 @@ yet fixed goes under "Still open" with the date; once fixed, take it out and kee
 - Rows tilted -44, -3 and 39 degrees. Six main (ultra-wide) pictures in each, spread evenly over what
   the gimbal pans at that tilt (since 0.13: -137 to 108, -123 to 124, -102 to 143); selfie pictures
   at -18 and 18 in each row, which look backwards with the tilt reversed. 24 pictures. The level row
-  aims just below level so as never to cross it.
+  aims just below level so as never to cross it. A single strip goes only as far each side as the
+  shorter side does (since 0.16), so that it cannot wrap round behind.
 - Up to 0.12 the main camera left 41 degrees behind to the selfie camera (more in the top and bottom
   rows, which stopped short). Since 0.13 it covers all but a diagonal strip behind: mostly 9 to 14
   degrees wide and 22 just below level, computed from the pan limits for a 79 x 96 degree view. In the
@@ -257,7 +258,7 @@ Kept so as not to try these again.
 | Averaging where pictures overlap | doubled edges | fine detail from one picture only; blend broad colour |
 | Ignoring that the lens sits off the pivot | near things do not line up | solve the lens's position and a map of nearness |
 | Selfie pictures placed each on its own | ghosting behind | each follows the main picture from the same gimbal position |
-| Forcing the main camera's exposure on the selfie camera whatever it gives | washed-out selfie pictures: white and olive speckles on the lawn behind, grey sky | no brighter than the selfie camera's own choice (0.15, not yet tried) |
+| Forcing the main camera's exposure on the selfie camera whatever it gives | washed-out selfie pictures: white and olive speckles on the lawn behind, grey sky | no brighter than the selfie camera's own choice (0.15; one run since, in light where the cap did not need to act) |
 | Believing the selfie camera's field of view | ghosting behind | measure its focal length from the pictures |
 | One brightness multiplier per colour | sky burnt out and green | ease off towards white |
 | A tone curve per colour | olive shade, teal window | a 5x5x5 table over colour space |

@@ -5,6 +5,10 @@ Every photo and video says which app made it, for example
 `0123456789`. `+changes` means it was built with work not yet committed. To check a file, run
 `python tools/which-version.py <file>`.
 
+## 0.16 (2026-12-30)
+- 360 photos: starting with the gimbal turned far to one side could leave part of the bottom missing
+- 360 photos of a single strip, taken aimed up or down, could lose part of one end
+
 ## 0.15 (2026-12-30)
 - 360 photos: the lawn behind the phone could be covered in white speckles, and the sky there turn
   grey, because the selfie camera's pictures were washed out. It now takes them no brighter than it

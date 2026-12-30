@@ -68,6 +68,7 @@ final class Panorama {
     // docs/HARDWARE.md). It tilts about 40 up and 45 down.
     private static final double[][] REACH = { { -44, -137, 108 }, { -3, -123, 124 }, { 36, -102, 143 } };
     private static final double SPAN = 247, CLOSE = 3;          // SPAN: the widest of those
+    private static final double HALF_WAY = 170;                 // with room for where it thinks it is
     // The level row aims just below level, so that reaching it never means crossing level.
     static final double[] ROWS = { -44, -3, 39 };
     // The selfie camera's view is narrow, about 46 degrees on this phone whatever it says, so two
@@ -103,8 +104,22 @@ final class Panorama {
      */
     static double[] plan(double hfov, double up) {
         double[] end = reach(up);
+        return spread(hfov, end[0], end[1]);
+    }
+
+    /**
+     * The same for a single strip, going as far to each side as the shorter side does. It is then
+     * centred on straight ahead and never meets itself behind, where it cannot be cut in one piece.
+     */
+    static double[] strip(double hfov, double up) {
+        double[] end = reach(up);
+        double far = Math.min(-end[0], end[1]);
+        return spread(hfov, -far, far);
+    }
+
+    private static double[] spread(double hfov, double from, double to) {
         double[] out = new double[(int) Math.ceil(SPAN / (hfov * 0.65)) + 1];
-        for (int i = 0; i < out.length; i++) out[i] = end[0] + (end[1] - end[0]) * i / (out.length - 1);
+        for (int i = 0; i < out.length; i++) out[i] = from + (to - from) * i / (out.length - 1);
         return out;
     }
 
@@ -128,7 +143,7 @@ final class Panorama {
         all = everything;
         targets = new double[everything ? ROWS.length : 1][];
         for (int r = 0; r < targets.length; r++) {
-            targets[r] = plan(hfov, everything ? ROWS[r] : Angle.level(at[1]));
+            targets[r] = everything ? plan(hfov, ROWS[r]) : strip(hfov, Angle.level(at[1]));
         }
         each = targets[0].length;
         from = at[0];
@@ -194,22 +209,32 @@ final class Panorama {
             // Panned beyond the reach of speed commands (about 95 degrees), the gimbal ignores
             // them altogether, tilt included: face forward first.
             if (Math.abs(at[0]) > 45) {
-                if (++backs > 3) {
-                    end(null, "The gimbal did not turn. Is it awake?");
-                    return;
-                }
-                host.pan(0, FIRST_MS);
-                enter(State.BACK);
+                faceForward();
             } else {
                 host.move(0, up() > 0 ? CROSSING : -CROSSING);
                 enter(State.CROSS);
             }
             return;
         }
+        // Asked for a place more than half a turn away, it goes the other way, into its end stop.
+        if (at != null && Math.abs(panTarget() - at[0]) > HALF_WAY) {
+            faceForward();
+            return;
+        }
         backs = 0;
         if (all) host.aim(panTarget(), up(), ms);
         else host.pan(panTarget(), ms);
         enter(State.TURN);
+    }
+
+    /** Sends the pan to straight ahead, then carries on from there. */
+    private void faceForward() {
+        if (++backs > 3) {
+            end(null, "The gimbal did not turn. Is it awake?");
+            return;
+        }
+        host.pan(0, FIRST_MS);
+        enter(State.BACK);
     }
 
     private final Runnable tick = new Runnable() {
